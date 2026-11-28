@@ -51,4 +51,11 @@ fn main() {
     }
     const short = refs.filter(fn(w) w.len() < 3);
     println("{} {}", short.len(), short[0]);
+
+    var jumbled: Vec<i32> = Vec.new();
+    for i in 0..40 {
+        jumbled.push((i * 7919) % 101);
+    }
+    jumbled.sort_by(fn(a, b) -1);
+    println("{}", jumbled.len());
 }

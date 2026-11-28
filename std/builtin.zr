@@ -1400,7 +1400,7 @@ fn __zeru_quick<T>(
                     i += 1;
                 }
                 j -= 1;
-                while less(v[lo], v[j]) {
+                while j > lo && less(v[lo], v[j]) {
                     j -= 1;
                 }
                 if i >= j {

@@ -991,6 +991,9 @@ impl Eval<'_, '_> {
     fn expr(&mut self, expr: &Expr) -> Run<Value> {
         let span = expr.span;
         let ty = expr.ty;
+        if self.types().is_error(ty) {
+            return Err(Exit::Broken);
+        }
         if let TyKind::Ptr(_) = self.types().kind(ty) {
             let shown = self.types().show(ty);
             return cannot(&format!("use a pointer: this is a {shown}"), span);

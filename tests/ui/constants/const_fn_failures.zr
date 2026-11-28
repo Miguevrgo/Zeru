@@ -26,5 +26,10 @@ const B: i32 = first(None);
 const C: i32 = div(1, 0);
 const D: i32 = div(-2147483647 - 1, -1);
 const E: i32 = shift(1, 40);
+const G: i32 = if C > 3 { 1 } else { 2 };
+const H: i32 = match D {
+    0..=5 => 1,
+    default => 2,
+};
 
 fn main() {}

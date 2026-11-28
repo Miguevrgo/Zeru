@@ -60,6 +60,8 @@
 - `parse_int`, `parse_float`: `parse()` reads every number type.
 
 ### Fixed
+- A constant computed from one that failed was an internal compiler error.
+- `sort_by` with an inconsistent comparator overflowed inside std, or never ended in release-fast.
 - A function called only from a generic function no program instantiates was reported as never used.
 - A `match` giving a value ignored a declared type its first arm converts to, as `str` from a `String`.
 - Moving a binding reached through a reference in a tuple `match` blamed the wrong value.
