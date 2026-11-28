@@ -38,6 +38,7 @@
 - UI test snapshots keep the warnings of a build that succeeds.
 
 ### Std
+- `BinaryHeap.new_min()` makes a heap that gives back its smallest value first.
 - `std.term`: raw mode, cursor, clearing, `key(ms)`.
 - `std.simd`: vectors as wide as the target's registers.
 - `std.regex`: `compile`, then `is_match`, `find`, `find_all`, `captures`, `replace_all`; each search in linear time.

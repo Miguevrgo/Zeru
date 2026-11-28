@@ -1,7 +1,7 @@
-// Zeru Standard Library - BinaryHeap (max-heap)
+// Zeru Standard Library - BinaryHeap
 
-// A collection that always gives back its largest value first, growing on
-// the heap.
+// A collection that always gives back its largest value first, or its
+// smallest when made with `new_min`, growing on the heap.
 //
 // Values are any type `<` compares. `push` and `pop` take O(log n) time,
 // `peek` O(1). It suits picking the most urgent task or the biggest scores
@@ -22,12 +22,30 @@
 // ```
 pub struct BinaryHeap<T: Ord> {
     data: Vec<T>,
+    min: bool,
 
-    // Returns an empty heap.
+    // Returns an empty heap that gives back its largest value first.
     //
     // It allocates nothing until the first `push`.
     pub fn new() BinaryHeap<T> {
-        return BinaryHeap { data: Vec.new() };
+        return BinaryHeap { data: Vec.new(), min: false };
+    }
+
+    // Returns an empty heap that gives back its smallest value first.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.binary_heap::{BinaryHeap};
+    //
+    // var heap: BinaryHeap<i32> = BinaryHeap.new_min();
+    // for n in [3, 10, 1, 7] {
+    //     heap.push(n);
+    // }
+    // println("{} {}", heap.pop().unwrap(), heap.pop().unwrap()); // 1 3
+    // ```
+    pub fn new_min() BinaryHeap<T> {
+        return BinaryHeap { data: Vec.new(), min: true };
     }
 
     // Adds `val`.
@@ -36,7 +54,11 @@ pub struct BinaryHeap<T: Ord> {
         var idx = self.data.len() - 1;
         while idx > 0 {
             const parent = (idx - 1) / 2;
-            if self.data[idx] <= self.data[parent] {
+            const settled = match self.min {
+                true => self.data[idx] >= self.data[parent],
+                false => self.data[idx] <= self.data[parent],
+            };
+            if settled {
                 break;
             }
             self.data.swap(idx, parent);
@@ -44,7 +66,8 @@ pub struct BinaryHeap<T: Ord> {
         }
     }
 
-    // Removes the largest value and returns it, or None when the heap is empty.
+    // Removes the largest value, or the smallest in a heap from `new_min`,
+    // and returns it, or None when the heap is empty.
     //
     // # Examples
     //
@@ -62,12 +85,17 @@ pub struct BinaryHeap<T: Ord> {
         if self.data.len() > 1 {
             self.data.swap(0, self.data.len() - 1);
         }
-        const largest = self.data.pop();
-        __zeru_sift(&var self.data, 0, 0, self.data.len(), fn(a, b) a < b);
-        return largest;
+        const first = self.data.pop();
+        const count = self.data.len();
+        match self.min {
+            true => __zeru_sift(&var self.data, 0, 0, count, fn(a, b) a > b),
+            false => __zeru_sift(&var self.data, 0, 0, count, fn(a, b) a < b),
+        }
+        return first;
     }
 
-    // Returns a reference to the largest value, or None when the heap is empty.
+    // Returns a reference to the value `pop` would give back, or None when
+    // the heap is empty.
     //
     // The value stays in the heap.
     //

@@ -13,4 +13,13 @@ fn main() {
     h.push(1);
     h.clear();
     println("{} {}", h.len(), h.peek().is_none());
+    var low: BinaryHeap<String> = BinaryHeap.new_min();
+    for word in ["pear", "fig", "apple", "fig", "kiwi"] {
+        low.push(String.from(word));
+    }
+    println("{}", *low.peek().unwrap());
+    while !low.is_empty() {
+        print("{} ", low.pop().unwrap());
+    }
+    println("");
 }

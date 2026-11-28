@@ -14,7 +14,7 @@ import std.collections.binary_heap::{BinaryHeap};
 | `HashMap<K, V>` | a value for each key | `insert`, `get`, `contains`, `remove` |
 | `HashSet<K>` | keys, each once | `insert`, `contains`, `remove` |
 | `VecDeque<T>` | a queue open at both ends | `push_back`, `push_front`, `pop_front`, `pop_back`, `front`, `back`, `at` |
-| `BinaryHeap<T>` | values, largest out first | `push`, `pop`, `peek` |
+| `BinaryHeap<T>` | values, largest (or smallest) out first | `push`, `pop`, `peek` |
 
 All of them also have `new()`, `len()`, `is_empty()` and `clear()`.
 
@@ -120,10 +120,10 @@ println("{}", queue.len()); // 2
 
 ## BinaryHeap
 
-Gives back the largest value first, whatever the order they went in.
-Tuples order by their first part, so `(priority, value)` pairs come out by
-priority; pushing the priority negated gives the smallest first, as a
-shortest-path search wants:
+Gives back the largest value first, whatever the order they went in, or
+the smallest first when made with `BinaryHeap.new_min()`. Tuples order by
+their first part, so `(priority, value)` pairs come out by priority; a
+min-heap gives the nearest first, as a shortest-path search wants:
 
 ```zeru
 import std.collections.binary_heap::{BinaryHeap};
@@ -134,9 +134,9 @@ heap.push(9);
 heap.push(5);
 println("{} {}", heap.pop().unwrap(), heap.pop().unwrap()); // 9 5
 
-var queue: BinaryHeap<(i64, str)> = BinaryHeap.new();
-queue.push((-7, "far"));
-queue.push((-2, "near"));
+var queue: BinaryHeap<(i64, str)> = BinaryHeap.new_min();
+queue.push((7, "far"));
+queue.push((2, "near"));
 const (distance, place) = queue.pop().unwrap();
-println("{} {}", -distance, place); // 2 near
+println("{} {}", distance, place); // 2 near
 ```
