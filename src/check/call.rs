@@ -404,6 +404,8 @@ impl FnCx<'_, '_> {
         }
 
         let hint = expected
+            .map(|ty| self.resolve(ty))
+            .filter(|&ty| !self.cx.types.contains_var(ty))
             .filter(|_| name == "unwrap" && matches!(object.kind, ExpressionKind::Call { .. }));
         let (place, ty) = self.place_expecting(object, hint);
         let types = &self.cx.types;

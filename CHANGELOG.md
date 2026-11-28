@@ -60,6 +60,7 @@
 - `parse_int`, `parse_float`: `parse()` reads every number type.
 
 ### Fixed
+- `id(f().unwrap())` took `T` from `f()`'s `T?` instead of the unwrapped value.
 - A constant computed from one that failed was an internal compiler error.
 - `sort_by` with an inconsistent comparator overflowed inside std, or never ended in release-fast.
 - A function called only from a generic function no program instantiates was reported as never used.
