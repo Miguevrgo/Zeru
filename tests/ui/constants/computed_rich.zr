@@ -170,7 +170,17 @@ const CO: i32 = counted(5);
 const TR: str = "  hi ".trim();
 const SF: (u32, i64) = shifted(127, -300);
 
+fn first_kind(s: str) i32 {
+    return match s[0] {
+        97 => 1,
+        default => 2,
+    };
+}
+
+const KINDS: (i32, i32) = (first_kind("ab"), first_kind("zz"));
+
 fn main() {
+    println("{} {}", KINDS.0, KINDS.1);
     println("{} {}", SH, shapes());
     println("{} {}", ST, stats());
     println("{} {}", VO, vowels("compile time evaluation"));

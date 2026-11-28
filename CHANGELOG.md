@@ -60,6 +60,7 @@
 - `parse_int`, `parse_float`: `parse()` reads every number type.
 
 ### Fixed
+- A constant computed by a function that matches on `s[i]` of text could not be computed.
 - `!5 + x` and `-(2 + 3) == x` fixed the left number to i32 instead of taking the type of `x`.
 - `id(f().unwrap())` took `T` from `f()`'s `T?` instead of the unwrapped value.
 - A constant computed from one that failed was an internal compiler error.

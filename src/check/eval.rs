@@ -1222,7 +1222,13 @@ impl Eval<'_, '_> {
     /// an arm with no guard that take a part of it that part, and drops the
     /// others.
     fn match_expr(&mut self, scrutinee: &Place, arms: &[tir::Arm]) -> Run<Value> {
-        let loc = self.loc(scrutinee)?;
+        let loc = match scrutinee {
+            Place::Index(base, index) => match self.index(base, index)? {
+                Element::Place(loc) => loc,
+                Element::Value(value) => self.temp(value),
+            },
+            _ => self.loc(scrutinee)?,
+        };
         let take = match scrutinee {
             Place::Temp(value) => self.needs_drop(value.ty).then_some(value.ty),
             _ => None,
