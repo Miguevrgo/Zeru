@@ -2320,8 +2320,8 @@ fn is_number_literal(expr: &Expression) -> bool {
     }
 }
 
-/// A number written out, `None`, a `parse()`, or arithmetic, an array, a
-/// tuple, or the branches of an `if` or a `match` of them: it fits whichever
+/// A number written out, `None`, a `parse()`, or arithmetic, a negation, an
+/// array, a tuple, or the branches of an `if` or a `match` of them: it fits whichever
 /// type what is around it settles.
 pub(super) fn written_value(expr: &Expression) -> bool {
     match &expr.kind {
@@ -2341,6 +2341,10 @@ pub(super) fn written_value(expr: &Expression) -> bool {
             then, otherwise, ..
         } => written_value(then) && written_value(otherwise),
         ExpressionKind::Match { arms, .. } => arms.iter().all(|arm| written_value(&arm.body)),
+        ExpressionKind::Prefix {
+            operator: Token::Minus | Token::Bang,
+            right,
+        } => written_value(right),
         ExpressionKind::None => true,
         _ => is_number_literal(expr) || parses(expr),
     }

@@ -12,4 +12,6 @@ fn main() {
     const bits: usize = 40;
     const mask = (1 << bits) - big;
     println("{} {} {}", sum, pick, mask);
+    const small: i16 = 7;
+    println("{} {}", !5 + small, -(2 + 3) == small);
 }
