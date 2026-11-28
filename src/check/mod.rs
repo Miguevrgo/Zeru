@@ -214,9 +214,9 @@ impl<'a> Checker<'a> {
                 || self.is_main(def)
                 || name.starts_with(['_', '#', '!'])
                 || item.owner.is_some() && name == "drop"
-                || unchecked
-                    .iter()
-                    .any(|&body| body != item.decl.span && self.sources.word_in(body, name).is_some())
+                || unchecked.iter().any(|&body| {
+                    body != item.decl.span && self.sources.word_in(body, name).is_some()
+                })
             {
                 continue;
             }
