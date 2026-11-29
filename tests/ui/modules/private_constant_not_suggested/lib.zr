@@ -1,0 +1,5 @@
+const SECRET_VAL: i32 = 2;
+pub const PUBLIC_VAL: i32 = 1;
+pub fn secret() i32 {
+    return SECRET_VAL;
+}

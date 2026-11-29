@@ -507,13 +507,17 @@ impl FnCx<'_, '_> {
             }
             None => {
                 let mut candidates = self.local_names();
+                let items = &self.cx.items;
                 candidates.extend(
-                    self.cx
-                        .items
+                    items
                         .items
                         .iter()
-                        .filter(|item| item.kind == ItemKind::Const)
-                        .map(|item| item.name.clone()),
+                        .enumerate()
+                        .filter(|&(at, item)| {
+                            item.kind == ItemKind::Const
+                                && items.visible(DefId(at as u32), self.scope.module)
+                        })
+                        .map(|(_, item)| item.name.clone()),
                 );
                 let sources = self.cx.sources;
                 let error = self.error(format!("Undeclared variable '{name}'"), span);

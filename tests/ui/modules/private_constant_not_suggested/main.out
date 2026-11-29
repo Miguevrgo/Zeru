@@ -1,0 +1,20 @@
+status: compile error
+-- stderr
+Error: Undeclared variable 'lib::SECRET_VA'
+   ╭─[ tests/ui/modules/private_constant_not_suggested/main.zr:3:19 ]
+   │
+ 3 │     println("{}", lib::SECRET_VA);
+   │                   ───────┬──────
+   │                          ╰──────── Undeclared variable 'lib::SECRET_VA'
+───╯
+Error: Undeclared variable 'lib::PUBLIC_VA'
+   ╭─[ tests/ui/modules/private_constant_not_suggested/main.zr:4:19 ]
+   │
+ 4 │     println("{}", lib::PUBLIC_VA);
+   │                   ───────┬──────
+   │                          ╰──────── Undeclared variable 'lib::PUBLIC_VA'
+   │
+   │ Help: did you mean 'lib::PUBLIC_VAL'?
+   │           println("{}", lib::PUBLIC_VAL);
+───╯
+[-] Error: aborting due to previous error

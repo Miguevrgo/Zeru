@@ -1,0 +1,5 @@
+import lib;
+fn main() {
+    println("{}", lib::SECRET_VA);
+    println("{}", lib::PUBLIC_VA);
+}
