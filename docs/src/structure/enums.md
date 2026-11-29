@@ -108,7 +108,7 @@ Numbers, bools and constants work as patterns too, as `200` and `404`
 above.
 
 `match` also takes apart optionals and results, with the patterns
-`Some(x)`, `None`, `Ok(x)` and `Err(code)`; the [Errors](../errors/README.md)
+`Some(x)`, `None`, `Ok(x)` and `Err(code)`; the [Errors](../errors/index.html)
 chapter shows them.
 
 ## Matching several values at once

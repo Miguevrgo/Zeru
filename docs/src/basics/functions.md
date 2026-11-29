@@ -21,7 +21,7 @@ fn greet(name: str, times: i32) {
     if times <= 0 {
         return;
     }
-    for i in 0..times {
+    for _ in 0..times {
         println("hello, {}", name);
     }
 }
@@ -95,7 +95,7 @@ fn main() {
 to be printed. `exit(code)` ends it at once from anywhere, also writing out
 what was printed:
 
-```zeru,check
+```zeru,fails
 fn main() {
     println("before");
     exit(3);

@@ -54,11 +54,11 @@ struct Noisy {
 }
 
 fn main() {
-    const a = Noisy { name: "a" };
+    const _a = Noisy { name: "a" };
     {
-        const b = Noisy { name: "b" };
+        const _b = Noisy { name: "b" };
     }
-    const c = Noisy { name: "c" };
+    const _c = Noisy { name: "c" };
     println("end of main");
 }
 ```

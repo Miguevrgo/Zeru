@@ -341,7 +341,7 @@ fn shows(seen: &str, wanted: &[&str]) -> bool {
 /// Every example in the book and in std's docs: a `zeru` block runs, wrapped
 /// in `main` when it has none, and prints each `); // X` it shows, or the
 /// ```text block after it; `zeru,check` only compiles; `zeru,fails` must not
-/// exit with 0; `zeru,ignore` is skipped.
+/// exit with 0; `zeru,ignore` is skipped. Only a `zeru,fails` block may warn.
 #[test]
 fn docs() {
     let blocks: Vec<Block> = blocks()
@@ -371,10 +371,11 @@ fn docs() {
                 .output()
                 .unwrap();
             let stderr = clean(&String::from_utf8_lossy(&output.stderr));
-            return (!output.status.success()).then(|| format!("{}\n{stderr}", block.name));
+            let passed = output.status.success() && !stderr.contains("Warning");
+            return (!passed).then(|| format!("{}\n{stderr}", block.name));
         }
         let seen = observe(Path::new("main.zr"), "", scratch);
-        let exited = seen.starts_with("status: exit 0\n");
+        let exited = seen.starts_with("status: exit 0\n") && !seen.contains("-- warnings");
         let text: Option<Vec<&str>> = block
             .text
             .as_ref()

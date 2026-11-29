@@ -92,7 +92,7 @@ pub struct HashMap<K: Hash, V> {
     // ```zeru
     // import std.collections.hashmap::{HashMap};
     //
-    // var ages: HashMap<i32, i32> = HashMap.new();
+    // const ages: HashMap<i32, i32> = HashMap.new();
     // println("{}", ages.is_empty()); // true
     // ```
     pub fn new() HashMap<K, V> {

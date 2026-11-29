@@ -62,6 +62,7 @@
 - `parse_int`, `parse_float`: `parse()` reads every number type.
 
 ### Fixed
+- Book links to the Memory and Errors chapters were broken; book and std examples printed warnings.
 - `var h = BinaryHeap.new_min()` did not take its type from its first use, as `new()` did.
 - "did you mean" suggested private constants of other modules.
 - An out-of-range `$N` in inline `asm` crashed in LLVM; it is now an error.

@@ -121,7 +121,7 @@ println("{} {}", grid, words); // [[1, 2], [3]] ["a \"b\"", ""]
 
 Unlike an array, a `Vec` owns memory on the heap, so assigning it moves it
 instead of copying it. `copy()` makes a real copy. The
-[Memory](../memory/README.md) chapter explains why.
+[Memory](../memory/index.html) chapter explains why.
 
 ## Slices
 

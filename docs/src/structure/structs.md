@@ -104,7 +104,7 @@ fn main() {
 A struct whose fields are plain data, numbers, bools, `str` or arrays of
 them, is plain data too and is copied on assignment. A struct holding a
 `Vec`, a `String` or anything else that owns memory is moved instead; the
-[Memory](../memory/README.md) chapter explains the difference.
+[Memory](../memory/index.html) chapter explains the difference.
 
 ## Comparing structs
 

@@ -37,7 +37,7 @@ so its type cannot have a `drop` or own memory on the heap:
 fn squares() Array<i32, 8> {
     var table: Array<i32, 8> = [0; 8];
     for i in 0..8 {
-        table[i] = (i * i) as i32;
+        table[i] = i * i;
     }
     return table;
 }
@@ -76,7 +76,7 @@ const c: u8 = 255;
 const d = 1_000_000; // underscores separate digits
 const e = 0xff + 0b101 + 0o17; // hex, binary, octal
 const f = 2.5e-3; // exponent
-println("{} {}", d, e); // 1000000 275
+println("{} {} {} {} {} {}", a, b, c, d, e, f); // 7 2.5 255 1000000 275 0.0025
 ```
 
 What is around it can be the other side of an operator or the other branch

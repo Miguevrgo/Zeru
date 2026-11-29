@@ -132,7 +132,7 @@ geometry::area(..);
 pub fn shared() { ... }              // usable from other files
 ```
 
-## Memory ([more](memory/README.md))
+## Memory ([more](memory/index.html))
 
 ```zeru,ignore
 var b = a;              // copies plain data, moves a Vec, String or owner
@@ -144,7 +144,7 @@ fn change(v: &var Vec<i32>) change(&var v);   // borrow to change
 var p: *u8 = &bytes[0]; // raw pointer, unchecked
 ```
 
-## Errors ([more](errors/README.md))
+## Errors ([more](errors/index.html))
 
 ```zeru,ignore
 fn find(..) usize? { return 3; ... return None; }

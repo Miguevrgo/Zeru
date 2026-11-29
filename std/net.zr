@@ -461,7 +461,7 @@ pub fn wait(handles: &[Handle], ms: u64?) Vec<usize>! {
 // const server = listener.accept().unwrap();
 // client.write("ping").unwrap();
 // var buf = String.new();
-// server.read(&var buf, 64).unwrap();
+// var _ = server.read(&var buf, 64).unwrap();
 // println("{}", buf); // ping
 // ```
 pub struct TcpListener {
@@ -484,8 +484,8 @@ pub struct TcpListener {
     // ```zeru
     // import std.net;
     //
-    // var first = net::TcpListener.bind("127.0.0.1:0").unwrap();
-    // var again = net::TcpListener.bind(first.local_addr().unwrap());
+    // const first = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const again = net::TcpListener.bind(first.local_addr().unwrap());
     // println("{}", again.unwrap_err() == EADDRINUSE); // true
     // ```
     pub fn bind(addr: str) TcpListener! {
@@ -510,7 +510,7 @@ pub struct TcpListener {
     // ```zeru
     // import std.net;
     //
-    // var listener = net::TcpListener.bind("[::1]:0").unwrap();
+    // const listener = net::TcpListener.bind("[::1]:0").unwrap();
     // println("{}", listener.local_addr().unwrap().starts_with("[::1]:")); // true
     // ```
     pub fn local_addr(self) String! {
@@ -543,7 +543,7 @@ pub struct TcpListener {
 // const server = listener.accept().unwrap();
 // client.write("hello").unwrap();
 // var buf = String.new();
-// server.read(&var buf, 64).unwrap();
+// var _ = server.read(&var buf, 64).unwrap();
 // println("{}", buf); // hello
 // ```
 pub struct TcpStream {
@@ -562,8 +562,8 @@ pub struct TcpStream {
     // ```zeru
     // import std.net;
     //
-    // var free = net::TcpListener.bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    // var refused = net::TcpStream.connect(free);
+    // const free = net::TcpListener.bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    // const refused = net::TcpStream.connect(free);
     // println("{}", refused.unwrap_err() == ECONNREFUSED); // true
     // ```
     pub fn connect(addr: str) TcpStream! {
@@ -582,8 +582,8 @@ pub struct TcpStream {
     // ```zeru
     // import std.net;
     //
-    // var listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
-    // var stream = net::TcpStream.connect_timeout(listener.local_addr().unwrap(), 1000);
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const stream = net::TcpStream.connect_timeout(listener.local_addr().unwrap(), 1000);
     // println("{}", stream.is_ok()); // true
     // ```
     pub fn connect_timeout(addr: str, ms: u64) TcpStream! {
@@ -608,12 +608,12 @@ pub struct TcpStream {
     // ```zeru
     // import std.net;
     //
-    // var listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
     // {
-    //     var client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    //     const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
     //     client.write("hi").unwrap();
     // }
-    // var server = listener.accept().unwrap();
+    // const server = listener.accept().unwrap();
     // var buf = String.new();
     // println("{}", server.read(&var buf, 64).unwrap()); // 2
     // println("{}", server.read(&var buf, 64).unwrap()); // 0
@@ -629,14 +629,14 @@ pub struct TcpStream {
     // ```zeru
     // import std.net;
     //
-    // var listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
-    // var client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
-    // var server = listener.accept().unwrap();
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // const server = listener.accept().unwrap();
     // client.write("abc").unwrap();
     // var first = String.new();
     // var second = String.new();
-    // server.peek(&var first, 64).unwrap();
-    // server.read(&var second, 64).unwrap();
+    // var _ = server.peek(&var first, 64).unwrap();
+    // var _ = server.read(&var second, 64).unwrap();
     // println("{} {}", first, second); // abc abc
     // ```
     pub fn peek(self, buf: &var String, count: usize) usize! {
@@ -666,8 +666,8 @@ pub struct TcpStream {
     // ```zeru
     // import std.net;
     //
-    // var listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
-    // var client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
     // client.set_timeout(10).unwrap();
     // var buf = String.new();
     // println("{}", client.read(&var buf, 64).unwrap_err() == ETIMEDOUT); // true
@@ -694,9 +694,9 @@ pub struct TcpStream {
     // ```zeru
     // import std.net;
     //
-    // var listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
-    // var client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
-    // var server = listener.accept().unwrap();
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // const server = listener.accept().unwrap();
     // println("{}", server.peer_addr().unwrap() == client.local_addr().unwrap()); // true
     // ```
     pub fn peer_addr(self) String! {
@@ -768,8 +768,8 @@ pub struct UdpSocket {
     // ```zeru
     // import std.net;
     //
-    // var a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
-    // var b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
     // a.connect(b.local_addr().unwrap()).unwrap();
     // a.send("one").unwrap();
     // println("{}", b.recv().unwrap().data); // one
@@ -808,8 +808,8 @@ pub struct UdpSocket {
     // ```zeru
     // import std.net;
     //
-    // var a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
-    // var b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
     // a.send_to(b.local_addr().unwrap(), "two").unwrap();
     // println("{}", b.peek().unwrap().data); // two
     // println("{}", b.recv().unwrap().data); // two
@@ -870,7 +870,7 @@ pub struct UdpSocket {
 // const server = listener.accept().unwrap();
 // client.write("ping").unwrap();
 // var buf = String.new();
-// server.read(&var buf, 64).unwrap();
+// var _ = server.read(&var buf, 64).unwrap();
 // println("{}", buf); // ping
 // ```
 pub struct UnixListener {

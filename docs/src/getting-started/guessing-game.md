@@ -110,7 +110,7 @@ be no line at all (the player pressed Ctrl+D). The result is a
 - `?` means the value may be missing. `is_none()` asks whether it is, and
   then the program says goodbye.
 
-The [Errors](../errors/README.md) chapter covers both in detail.
+The [Errors](../errors/index.html) chapter covers both in detail.
 
 ## Turning text into a number
 

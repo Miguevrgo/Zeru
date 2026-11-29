@@ -309,7 +309,7 @@ pub fn append_file(path: str, data: str) ! {
 // ```zeru
 // import std.fs;
 //
-// var out = fs::File.create("list.txt").unwrap();
+// const out = fs::File.create("list.txt").unwrap();
 // out.write("apples\npears\n").unwrap();
 // var input = fs::File.open("list.txt").unwrap();
 // println("{}", input.read_line().unwrap().unwrap()); // apples
@@ -396,7 +396,7 @@ pub struct File {
     // import std.fs;
     //
     // fs::write_file("log.txt", "one\n").unwrap();
-    // var log = fs::File.append("log.txt").unwrap();
+    // const log = fs::File.append("log.txt").unwrap();
     // log.write("two\n").unwrap();
     // println("{}", fs::read_file("log.txt").unwrap().len()); // 8
     // ```
@@ -464,7 +464,7 @@ pub struct File {
     // var file = fs::File.open("names.txt").unwrap();
     // var count = 0;
     // while true {
-    //     var line = file.read_line().unwrap();
+    //     const line = file.read_line().unwrap();
     //     if line.is_none() {
     //         break;
     //     }
@@ -547,7 +547,7 @@ pub struct File {
     // ```zeru
     // import std.fs;
     //
-    // var file = fs::File.create("out.txt").unwrap();
+    // const file = fs::File.create("out.txt").unwrap();
     // file.write("a").unwrap();
     // file.write("bc").unwrap();
     // println("{}", fs::read_file("out.txt").unwrap()); // abc
