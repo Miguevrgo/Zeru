@@ -28,7 +28,7 @@
 - `var x = Vec.new()` (or any function of a generic struct that makes one) takes its type from the first use that says it.
 
 ### Tooling
-- An API reference, published with the book, lists every built-in type's methods and every std item.
+- An API reference, published with the book, lists every built-in type's methods and every std item, fields included.
 - `zeru test` runs a `#test` block per file, each test alone; its asserts are checked in every build mode.
 - `--native` builds for the processor compiling.
 - `--release-fast` takes `+`, `-` and `*` as never overflowing, so loops optimize further.

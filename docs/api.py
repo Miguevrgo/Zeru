@@ -120,7 +120,7 @@ def parse(text, everything):
                 found.append(Item("method", name, text, take_doc(k, inner)))
                 k = skip_body(end, inner)
                 continue
-            if kind == "struct" and public and re.match(r"\w+:", body):
+            if kind == "struct" and re.match(r"\w+:", body):
                 name = body.split(":")[0]
                 found.append(Item("field", name, body.rstrip(","), take_doc(k, inner)))
             elif kind == "enum" and re.match(r"[A-Z]\w*", body):

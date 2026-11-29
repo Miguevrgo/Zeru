@@ -95,10 +95,9 @@ fn main() {
 to be printed. `exit(code)` ends it at once from anywhere, also writing out
 what was printed:
 
-```zeru,fails
+```zeru,check
 fn main() {
     println("before");
     exit(3);
-    println("never printed");
 }
 ```
