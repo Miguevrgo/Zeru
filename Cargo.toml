@@ -10,6 +10,6 @@ categories = ["compilers", "development-tools"]
 
 [dependencies]
 clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage"] }
-inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm21-1-prefer-static"] }
+inkwell = { git = "https://github.com/TheDan64/inkwell", rev = "52c6aea637fcd912864929e1c5d80094bf45b065", features = ["llvm21-1-prefer-static"] }
 ariadne = { version = "0.6.0", default-features = false }
 thiserror = "2.0"

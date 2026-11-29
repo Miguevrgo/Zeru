@@ -19,8 +19,9 @@ use inkwell::{
     basic_block::BasicBlock,
     builder::Builder,
     context::Context,
+    data_layout::DataLayout,
     module::{Linkage, Module},
-    targets::{CodeModel, InitializationConfig, RelocMode, Target, TargetData, TargetMachine},
+    targets::{CodeModel, InitializationConfig, RelocMode, Target, TargetMachine},
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType},
     values::{
         BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue, ValueKind,
@@ -59,7 +60,7 @@ struct Lower<'a, 'ctx> {
     bodies: &'a [Body],
     sources: &'a Sources,
     mode: SafetyMode,
-    target: TargetData,
+    target: DataLayout,
     llvm_types: HashMap<Ty, BasicTypeEnum<'ctx>>,
     functions: Vec<FunctionValue<'ctx>>,
     glue: HashMap<(&'static str, Ty), FunctionValue<'ctx>>,
@@ -87,9 +88,9 @@ pub fn lower<'ctx>(
     mode: SafetyMode,
     machine: &TargetMachine,
 ) {
-    let target = machine.get_target_data();
+    let target = machine.get_data_layout();
     module.set_triple(&machine.get_triple());
-    module.set_data_layout(&target.get_data_layout());
+    module.set_data_layout(&target);
     let mut lower = Lower {
         context,
         module,

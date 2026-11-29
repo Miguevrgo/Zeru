@@ -52,7 +52,13 @@ impl<'ctx> Lower<'_, 'ctx> {
         }
         let context = self.context;
         let llvm: BasicTypeEnum = match self.types().kind(ty).clone() {
-            TyKind::Int(int) => context.custom_width_int_type(int.bits()).into(),
+            TyKind::Int(int) => {
+                let bits = std::num::NonZeroU32::new(int.bits()).expect("an integer has bits");
+                context
+                    .custom_width_int_type(bits)
+                    .expect("a width LLVM supports")
+                    .into()
+            }
             TyKind::F32 => context.f32_type().into(),
             TyKind::F64 => context.f64_type().into(),
             TyKind::Bool => context.bool_type().into(),
