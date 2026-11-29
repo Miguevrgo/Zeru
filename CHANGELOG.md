@@ -26,10 +26,11 @@
 - Modules are keyed by file: import cycles through the main file and two modules with the same last name work.
 - Stack overflow panics with a message when checks are on.
 - `var x = Vec.new()` (or any function of a generic struct that makes one) takes its type from the first use that says it.
+- A method returns references into `self` only, not into its other parameters.
 
 ### Tooling
 - Built with LLVM 23 (was 21).
-- An API reference, published with the book, lists every built-in type's methods and every std item, fields included.
+- An API reference, published with the book, lists every built-in type's methods and every std item.
 - `zeru test` runs a `#test` block per file, each test alone; its asserts are checked in every build mode.
 - `--native` builds for the processor compiling.
 - `--release-fast` takes `+`, `-` and `*` as never overflowing, so loops optimize further.
@@ -51,6 +52,10 @@
 - `str.parse()` reads the number type its result goes to, `i32` when nothing says; `parse<u8>()` names it.
 - `format()` returns the text `print` would write.
 - `str` and `String` can be HashMap and HashSet keys.
+- HashMap `get`, `contains`, `remove` and HashSet `contains`, `remove` take `&K`.
+- `str` has `map`, `filter`, `any`, `all`.
+- Printing a list, tuple or optional quotes and escapes the text inside it.
+- `fs::File.write` takes `self`, not `var self`.
 - `math::div_euclid` takes integers only.
 - Heap blocks are cache-line aligned, large ones on huge pages.
 - `sort` and `sort_by` are about 3x faster, more with many equal values.

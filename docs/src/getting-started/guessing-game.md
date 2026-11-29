@@ -68,10 +68,11 @@ need no import at all.
 ## The secret number
 
 ```zeru,ignore
-var secret = os::random_range(1, 100) as i32;
+const secret = os::random_range(1, 100) as i32;
 ```
 
-`var` declares a variable. `os::random_range(1, 100)` returns a random `u64`
+`const` declares a value that never changes; `var`, as `tries` below,
+declares one that does. `os::random_range(1, 100)` returns a random `u64`
 from 1 to 100, both included. The guess will be an `i32`, a signed 32-bit
 integer, and Zeru never converts between number types on its own, so
 `as i32` converts the secret once here and the two can be compared later.
@@ -92,7 +93,7 @@ program.
 ## Reading a line
 
 ```zeru,ignore
-var line = os::stdin().read_line().unwrap();
+const line = os::stdin().read_line().unwrap();
 if line.is_none() {
     println("Bye!");
     return;
@@ -115,7 +116,7 @@ The [Errors](../errors/index.html) chapter covers both in detail.
 ## Turning text into a number
 
 ```zeru,ignore
-var guess = line.unwrap().trim().parse();
+const guess = line.unwrap().trim().parse();
 if guess.is_err() {
     println("That is not a number.");
     continue;
@@ -133,7 +134,7 @@ back to the start of the loop.
 
 ```zeru,ignore
 tries += 1;
-var n = guess.unwrap();
+const n = guess.unwrap();
 if n < secret {
     println("Too small.");
 } else if n > secret {

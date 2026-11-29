@@ -11,14 +11,14 @@ import std.term::{Key};
 fn main() {
     term::raw_enable().unwrap();
     term::hide_cursor();
-    var (rows, columns) = term::size().unwrap();
+    const (rows, columns) = term::size().unwrap();
     var row: u16 = rows / 2;
     while true {
         term::clear();
         term::move_to(row, columns / 2);
         print("@");
         term::flush();
-        var pressed = term::key(0);
+        const pressed = term::key(0);
         if pressed.is_none() {
             continue;
         }

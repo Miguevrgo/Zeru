@@ -275,10 +275,12 @@ def item_html(item, page, heading="h3"):
 
 
 def struct_body(item, page):
-    """A struct's or an enum's docs, then its fields or variants and methods."""
+    """A struct's or an enum's docs, then its variants, methods, and fields
+    when it has no methods: a struct with methods keeps its fields to itself."""
     out = [f'<div class="doc">{markdown(item.doc)}</div>']
+    data = not any(m.kind == "method" for m in item.members)
     groups = [
-        ("Fields", [m for m in item.members if m.kind == "field"]),
+        ("Fields", [m for m in item.members if m.kind == "field" and data]),
         ("Variants", [m for m in item.members if m.kind == "variant"]),
         ("Methods", [m for m in item.members if m.kind == "method"]),
     ]

@@ -18,7 +18,7 @@ import prices;
 import units.money;
 
 fn main() {
-    var total = prices::with_tax(100);
+    const total = prices::with_tax(100);
     println("{}", money::euros(total)); // 1.21
 }
 ```
