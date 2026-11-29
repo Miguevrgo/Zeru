@@ -25,7 +25,7 @@
 - A private method meets no bound outside its own file.
 - Modules are keyed by file: import cycles through the main file and two modules with the same last name work.
 - Stack overflow panics with a message when checks are on.
-- `var x = Vec.new()` (or `T.new()`, `with_capacity` of a generic struct) takes its type from the first use that says it.
+- `var x = Vec.new()` (or any function of a generic struct that makes one) takes its type from the first use that says it.
 
 ### Tooling
 - An API reference, published with the book, lists every built-in type's methods and every std item.
@@ -62,6 +62,7 @@
 - `parse_int`, `parse_float`: `parse()` reads every number type.
 
 ### Fixed
+- `var h = BinaryHeap.new_min()` did not take its type from its first use, as `new()` did.
 - "did you mean" suggested private constants of other modules.
 - An out-of-range `$N` in inline `asm` crashed in LLVM; it is now an error.
 - A reference taken out of a container of references (`pop_front`, a method returning `T`) still borrowed the container.

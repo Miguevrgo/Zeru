@@ -23,6 +23,11 @@ fn wrap<T>(x: T) Vec<T> {
 }
 
 fn main() {
+    var low = BinaryHeap.new_min();
+    low.push(3);
+    low.push(1);
+    println("{}", low.pop().unwrap());
+
     var heap = BinaryHeap.new();
     heap.push((2, Pos { x: 1, y: 2 }));
     heap.push((5, Pos { x: 3, y: 4 }));

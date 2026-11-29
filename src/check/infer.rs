@@ -49,7 +49,8 @@ impl FnCx<'_, '_> {
 
     /// For `var x = T.new()` with no type written: `T` with a local variable
     /// for each of its type arguments, so the uses of `x` that follow decide
-    /// them. `Vec` and generic structs only, through `new` or `with_capacity`.
+    /// them. `Vec` through `new` or `with_capacity`, and a generic struct
+    /// through any function of it that takes no `self` and makes one.
     pub(super) fn open_type(&mut self, value: &Expression) -> Option<Ty> {
         let ExpressionKind::Call {
             function,
@@ -65,10 +66,7 @@ impl FnCx<'_, '_> {
         let ExpressionKind::Identifier(type_name) = &object.kind else {
             return None;
         };
-        if !type_args.is_empty()
-            || !matches!(name.as_str(), "new" | "with_capacity")
-            || self.local(type_name).is_some()
-        {
+        if !type_args.is_empty() || self.local(type_name).is_some() {
             return None;
         }
         let open = |this: &mut Self, param: &str| {
@@ -76,7 +74,7 @@ impl FnCx<'_, '_> {
             this.vars.last_mut().expect("just made").local = true;
             ty
         };
-        if type_name == "Vec" {
+        if type_name == "Vec" && matches!(name.as_str(), "new" | "with_capacity") {
             let elem = open(self, "T");
             return Some(self.cx.types.intern(TyKind::Vec(elem)));
         }
@@ -87,6 +85,13 @@ impl FnCx<'_, '_> {
             .map(|param| param.name.clone())
             .collect();
         if item.kind != ItemKind::Struct || params.is_empty() {
+            return None;
+        }
+        let sig = self.cx.sig(self.cx.items.method(def, name)?)?;
+        let own = (0..params.len() as u32).map(TyKind::Param);
+        let makes_one = matches!(self.cx.types.kind(sig.ret), TyKind::Adt(made, args)
+            if *made == def && args.iter().map(|&arg| self.cx.types.kind(arg).clone()).eq(own));
+        if sig.receiver != super::Receiver::None || sig.own_generics > 0 || !makes_one {
             return None;
         }
         let args = params.iter().map(|param| open(self, param)).collect();

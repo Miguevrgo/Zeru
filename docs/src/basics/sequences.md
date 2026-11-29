@@ -60,8 +60,8 @@ An empty Vec takes what it holds from the type it goes into, from
 `Vec.new<str>()`, or, for a variable, from the first use that says it, as
 the first `push` above. A use that needs to know before that is an error,
 and a number decides at once: after `v.push(1)`, `v` holds `i32`. The same
-goes for `new` and `with_capacity` of any generic struct, as
-`BinaryHeap.new()`.
+goes for any function of a generic struct that makes one, as
+`BinaryHeap.new()` or `BinaryHeap.new_min()`.
 
 Plain brackets are always an array: `[5, 3, 8]` has a fixed length and
 lives in place, `Vec[5, 3, 8]` grows on the heap. A value that owns memory,
