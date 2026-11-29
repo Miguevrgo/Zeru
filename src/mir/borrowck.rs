@@ -1547,7 +1547,7 @@ impl<'a> Cx<'a> {
                 && !deep
                 && !self
                     .program
-                    .stores(accessed.ty, loan.ty, false, &mut Vec::new())
+                    .stores(accessed.ty, loan.ty, false, true, &mut Vec::new())
             {
                 return false;
             }

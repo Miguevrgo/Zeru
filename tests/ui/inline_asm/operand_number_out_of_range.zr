@@ -1,0 +1,8 @@
+fn main() {
+    var x: i64 = 0;
+    asm ("mov $5, $0" : "=r" (x));
+    asm ("mov ${2}, $0" : "=r" (x) : "r" (x));
+    asm volatile ("mov $0, %rax");
+    asm ("mov $$5, $0" : "=r" (x));
+    println("{}", x);
+}

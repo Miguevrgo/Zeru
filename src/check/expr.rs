@@ -350,6 +350,16 @@ impl FnCx<'_, '_> {
                     self.asm_operand(ty, output.expr.span);
                     places.push(place);
                 }
+                let count = outputs.len() + inputs.len();
+                if let Some(at) = asm_operands(template).into_iter().find(|&at| at >= count) {
+                    let has = match count {
+                        0 => "it has no operands".to_string(),
+                        1 => "it has only $0".to_string(),
+                        _ => format!("it has $0 to ${}", count - 1),
+                    };
+                    self.error(format!("This asm names operand ${at}, but {has}"), span)
+                        .help(format!("for the number {at} itself, write $${at}"));
+                }
                 let constraints: Vec<String> = outputs
                     .iter()
                     .chain(inputs)
@@ -2306,6 +2316,35 @@ impl Checker<'_> {
             _ => true,
         }
     }
+}
+
+/// The operand numbers an asm text names, as `$1` and `${2}`; `$$` is a `$`.
+fn asm_operands(template: &str) -> Vec<usize> {
+    let bytes = template.as_bytes();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'$' {
+            at += 1;
+            continue;
+        }
+        at += 1;
+        match bytes.get(at) {
+            Some(b'$') => at += 1,
+            Some(b'{' | b'0'..=b'9') => {
+                at += usize::from(bytes[at] == b'{');
+                let start = at;
+                while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+                    at += 1;
+                }
+                if let Ok(number) = template[start..at].parse() {
+                    found.push(number);
+                }
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// A number written in the source, whose type comes from its context.

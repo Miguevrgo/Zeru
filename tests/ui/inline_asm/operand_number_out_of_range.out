@@ -1,0 +1,30 @@
+status: compile error
+-- stderr
+Error: This asm names operand $5, but it has only $0
+   ╭─[ tests/ui/inline_asm/operand_number_out_of_range.zr:3:5 ]
+   │
+ 3 │     asm ("mov $5, $0" : "=r" (x));
+   │     ──────────────┬──────────────
+   │                   ╰──────────────── This asm names operand $5, but it has only $0
+   │
+   │ Help: for the number 5 itself, write $$5
+───╯
+Error: This asm names operand $2, but it has $0 to $1
+   ╭─[ tests/ui/inline_asm/operand_number_out_of_range.zr:4:5 ]
+   │
+ 4 │     asm ("mov ${2}, $0" : "=r" (x) : "r" (x));
+   │     ────────────────────┬────────────────────
+   │                         ╰────────────────────── This asm names operand $2, but it has $0 to $1
+   │
+   │ Help: for the number 2 itself, write $$2
+───╯
+Error: This asm names operand $0, but it has no operands
+   ╭─[ tests/ui/inline_asm/operand_number_out_of_range.zr:5:5 ]
+   │
+ 5 │     asm volatile ("mov $0, %rax");
+   │     ──────────────┬──────────────
+   │                   ╰──────────────── This asm names operand $0, but it has no operands
+   │
+   │ Help: for the number 0 itself, write $$0
+───╯
+[-] Error: aborting due to previous error

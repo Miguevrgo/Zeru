@@ -1,0 +1,24 @@
+import std.collections.vecdeque::{VecDeque};
+
+struct Holder<T> {
+    items: Vec<T>,
+
+    fn take(var self) T? {
+        return self.items.pop();
+    }
+}
+
+fn main() {
+    var x = 1;
+    var h: Holder<&var i32> = Holder { items: Vec[&var x] };
+    const r = h.take().unwrap();
+    h.items.clear();
+    *r += 1;
+
+    var queue: VecDeque<&var i32> = VecDeque.new();
+    queue.push_back(&var x);
+    const f = queue.pop_front().unwrap();
+    queue.clear();
+    *f += 1;
+    println("{}", x);
+}

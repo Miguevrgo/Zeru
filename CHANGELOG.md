@@ -62,6 +62,8 @@
 - `parse_int`, `parse_float`: `parse()` reads every number type.
 
 ### Fixed
+- An out-of-range `$N` in inline `asm` crashed in LLVM; it is now an error.
+- A reference taken out of a container of references (`pop_front`, a method returning `T`) still borrowed the container.
 - A constant computed by a function that matches on `s[i]` of text could not be computed.
 - `!5 + x` and `-(2 + 3) == x` fixed the left number to i32 instead of taking the type of `x`.
 - `id(f().unwrap())` took `T` from `f()`'s `T?` instead of the unwrapped value.

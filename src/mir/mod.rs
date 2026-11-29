@@ -449,9 +449,11 @@ impl Program {
     }
 
     /// Whether a value of `view` may point into memory a value of `owner`
-    /// holds: always through a `&` or `&var`, and through a slice only when
-    /// `owner` holds an array or a Vec of the slice's elements, or is an
-    /// `element` of one itself, which a slice may view with those after it.
+    /// holds: through a `&X` or `&var X` when `owner` holds an `X` itself,
+    /// not behind a reference of its own, or else through what `X` holds;
+    /// and through a slice only when `owner` holds an array or a Vec of the
+    /// slice's elements, or is an `element` of one itself, which a slice may
+    /// view with those after it.
     fn may_point_into(&self, view: Ty, owner: Ty, element: bool) -> bool {
         let mut stack = vec![view];
         let mut seen = Vec::new();
@@ -461,10 +463,15 @@ impl Program {
             }
             seen.push(ty);
             match self.types.kind(ty) {
-                TyKind::Ref(_) | TyKind::RefMut(_) => return true,
+                TyKind::Ref(inner) | TyKind::RefMut(inner) => {
+                    if self.stores(owner, *inner, false, false, &mut Vec::new()) {
+                        return true;
+                    }
+                    stack.push(*inner);
+                }
                 TyKind::Slice(elem) | TyKind::SliceMut(elem)
                     if element && owner == *elem
-                        || self.stores(owner, *elem, true, &mut Vec::new()) =>
+                        || self.stores(owner, *elem, true, true, &mut Vec::new()) =>
                 {
                     return true;
                 }
@@ -493,8 +500,9 @@ impl Program {
     }
 
     /// Whether a value of `ty` is or stores a value of type `elem`, or with
-    /// `run`, stores an array or a Vec of them.
-    fn stores(&self, ty: Ty, elem: Ty, run: bool, seen: &mut Vec<Ty>) -> bool {
+    /// `run`, stores an array or a Vec of them; with `through`, behind its
+    /// references too.
+    fn stores(&self, ty: Ty, elem: Ty, run: bool, through: bool, seen: &mut Vec<Ty>) -> bool {
         if ty == elem && !run {
             return true;
         }
@@ -504,11 +512,13 @@ impl Program {
         seen.push(ty);
         match self.types.kind(ty) {
             TyKind::Array(inner, _) | TyKind::Vec(inner) if run && *inner == elem => true,
-            TyKind::Ref(inner) | TyKind::RefMut(inner) => self.stores(*inner, elem, run, seen),
+            TyKind::Ref(inner) | TyKind::RefMut(inner) => {
+                through && self.stores(*inner, elem, run, through, seen)
+            }
             _ => self
                 .parts(ty)
                 .into_iter()
-                .any(|part| self.stores(part, elem, run, seen)),
+                .any(|part| self.stores(part, elem, run, through, seen)),
         }
     }
 }
