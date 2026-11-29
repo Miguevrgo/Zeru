@@ -24,7 +24,7 @@ To build it you need:
 ### Prerequisites
 
 * Rust (latest stable), the language the compiler is written in
-* LLVM 21 or newer
+* LLVM 23
 * A C compiler (`cc`), only as the linker: programs Zeru builds are static
   and use no C library
 

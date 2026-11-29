@@ -71,7 +71,7 @@ Programs are linked with your system's C compiler (`cc`), which only acts as the
 You need:
 
 * Rust (latest stable)
-* LLVM 21 or newer
+* LLVM 23
 * A C compiler (`cc`), only as the linker
 
 ```sh

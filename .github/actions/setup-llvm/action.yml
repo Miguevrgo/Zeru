@@ -7,7 +7,7 @@ inputs:
   version:
     description: LLVM major version
     required: false
-    default: "21"
+    default: "23"
 
 runs:
   using: composite
@@ -27,16 +27,20 @@ runs:
           libpolly-${{ inputs.version }}-dev \
           zlib1g-dev libzstd-dev
         rm llvm.sh
-        echo "LLVM_SYS_${{ inputs.version }}0_PREFIX=/usr/lib/llvm-${{ inputs.version }}" >> "$GITHUB_ENV"
+        echo "LLVM_SYS_${{ inputs.version }}1_PREFIX=/usr/lib/llvm-${{ inputs.version }}" >> "$GITHUB_ENV"
         echo "/usr/lib/llvm-${{ inputs.version }}/bin" >> "$GITHUB_PATH"
 
     - name: Install LLVM ${{ inputs.version }} (macOS)
       if: runner.os == 'macOS'
       shell: bash
       run: |
-        brew install llvm@${{ inputs.version }}
-        prefix="$(brew --prefix llvm@${{ inputs.version }})"
-        echo "LLVM_SYS_${{ inputs.version }}0_PREFIX=$prefix" >> "$GITHUB_ENV"
+        formula=llvm@${{ inputs.version }}
+        brew info "$formula" >/dev/null 2>&1 || formula=llvm
+        brew install "$formula"
+        prefix="$(brew --prefix "$formula")"
+        "$prefix/bin/llvm-config" --version | grep -q "^${{ inputs.version }}\." ||
+          { echo "Homebrew has no LLVM ${{ inputs.version }}"; exit 1; }
+        echo "LLVM_SYS_${{ inputs.version }}1_PREFIX=$prefix" >> "$GITHUB_ENV"
         echo "$prefix/bin" >> "$GITHUB_PATH"
 
     - name: Report toolchain
