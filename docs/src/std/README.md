@@ -16,8 +16,9 @@ need, with one way to do each task.
 | [regex](regex.md) | `import std.regex;` | finding patterns in text |
 
 These pages give an overview of each module with examples. Every function
-is documented in full, with its errors and more examples, next to its code
-in the `std/` folder; editors with the Zeru plugin show that documentation
+is documented in full, with its errors and more examples, in the
+[API reference](../api/index.html), which also lists every method of the
+built-in types; editors with the Zeru plugin show the same documentation
 when you hover over a name.
 
 The standard library is written in Zeru itself and talks to Linux directly,

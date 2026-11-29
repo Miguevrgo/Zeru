@@ -35,6 +35,7 @@
   - [simd](std/simd.md)
   - [term](std/term.md)
   - [regex](std/regex.md)
+  - [API Reference](api.md)
 - [Building and Tools](tools/README.md)
   - [Build Modes](tools/modes.md)
   - [The zeru Command](tools/command.md)

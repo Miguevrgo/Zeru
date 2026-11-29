@@ -6,7 +6,9 @@ on:
       - main
     paths:
       - "docs/**"
+      - "std/**"
       - ".github/workflows/docs.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -33,6 +35,14 @@ jobs:
 
       - name: Build docs
         run: mdbook build docs
+
+      - uses: actions/checkout@v6
+        with:
+          repository: Miguevrgo/zeru-editors
+          path: editors
+
+      - name: Build the API reference
+        run: python3 docs/api.py docs/book/api editors/server/src/builtins.zr
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
