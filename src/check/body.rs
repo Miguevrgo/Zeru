@@ -1413,9 +1413,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
         };
         let seq_ty = seq.1;
         let item = match self.cx.types.kind(seq_ty) {
-            TyKind::Array(elem, _) | TyKind::Vec(elem) => *elem,
+            TyKind::Array(elem, _) | TyKind::Vec(elem) | TyKind::SliceMut(elem) => *elem,
             TyKind::Slice(elem) if !writable => *elem,
-            TyKind::SliceMut(elem) => *elem,
             TyKind::Error => Types::ERROR,
             _ => {
                 let shown = if writable {

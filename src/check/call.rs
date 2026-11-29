@@ -1826,8 +1826,8 @@ impl FnCx<'_, '_> {
             TyKind::Vec(part)
             | TyKind::Array(part, _)
             | TyKind::Slice(part)
-            | TyKind::SliceMut(part) => self.printable(*part),
-            TyKind::Optional(part)
+            | TyKind::SliceMut(part)
+            | TyKind::Optional(part)
             | TyKind::Result(part)
             | TyKind::Ref(part)
             | TyKind::RefMut(part) => self.printable(*part),
@@ -2258,12 +2258,11 @@ fn bit_op(name: &str) -> Option<BitOp> {
 /// anything again: a local, or fields and constant elements of one.
 fn stable(place: &Place) -> bool {
     match place {
-        Place::Local(_) => true,
+        Place::Local(_) | Place::Capture(_) => true,
         Place::Field(base, _) => stable(base),
         Place::Index(base, index) => stable(base) && matches!(index.kind, ExprKind::Int(_)),
         Place::Deref(pointer) => matches!(&pointer.kind, ExprKind::Read(place) if stable(place)),
         Place::Temp(_) => false,
-        Place::Capture(_) => true,
     }
 }
 

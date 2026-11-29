@@ -1763,12 +1763,11 @@ impl<'a> Builder<'a> {
 /// Whether evaluating `place` runs nothing that could change another place.
 fn plain(place: &tir::Place) -> bool {
     match place {
-        tir::Place::Local(_) => true,
+        tir::Place::Local(_) | tir::Place::Capture(_) => true,
         tir::Place::Field(base, _) => plain(base),
         tir::Place::Index(base, index) => plain(base) && simple(index),
         tir::Place::Deref(pointer) => simple(pointer),
         tir::Place::Temp(_) => false,
-        tir::Place::Capture(_) => true,
     }
 }
 

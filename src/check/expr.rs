@@ -2299,9 +2299,12 @@ impl Checker<'_> {
         let kind = types.kind(ty);
         match operator {
             Token::Plus | Token::Minus | Token::Star | Token::Slash | Token::Mod => number,
-            Token::PlusWrap | Token::MinusWrap | Token::StarWrap => int,
+            Token::PlusWrap
+            | Token::MinusWrap
+            | Token::StarWrap
+            | Token::ShiftLeft
+            | Token::ShiftRight => int,
             Token::BitAnd | Token::BitOr | Token::BitXor => int || *kind == TyKind::Bool,
-            Token::ShiftLeft | Token::ShiftRight => int,
             Token::And | Token::Or => *kind == TyKind::Bool,
             Token::Eq | Token::NotEq => {
                 number
