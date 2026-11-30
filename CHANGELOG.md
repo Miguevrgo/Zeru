@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (since 0.4.0)
+## 0.5.0 (2026-11-30)
 
 ### Language
 - Closures: `fn(x) x * 2`, block bodies, capture by reference; a function's name works as one.
