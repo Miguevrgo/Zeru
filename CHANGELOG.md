@@ -1,17 +1,6 @@
 # Changelog
 
-## Unreleased (since 0.5.0)
-
-### Std
-- `sort_by` takes whether `a` goes before `b`, a `bool`, not an `i32`.
-- `sort_by_key` sorts by what a closure gives each element.
-- `product()` on Vecs, arrays and slices.
-- HashMap `entries()` copies the pairs into a Vec.
-
-### Fixed
-- A constant named as a std type parameter (`T`, `K`) was never reported unused.
-
-## 0.5.0 (2026-11-30)
+## 0.5.0 (2026-12-01)
 
 ### Language
 - Closures: `fn(x) x * 2`, block bodies, capture by reference; a function's name works as one.
@@ -57,7 +46,8 @@
 - `std.simd`: vectors as wide as the target's registers.
 - `std.regex`: `compile`, then `is_match`, `find`, `find_all`, `captures`, `replace_all`; each search in linear time.
 - `fs::embed_file(path)`: a file's bytes as a `str`, read while compiling, from the caller's folder.
-- Vec `map`, `filter`, `any`, `all`, `sort_by`, `extend`; slices `join`; arrays have the slice methods.
+- Vec `map`, `filter`, `any`, `all`, `sort_by`, `sort_by_key`, `extend`, `product`; slices `join`; arrays have the slice methods.
+- HashMap `entries()` copies the pairs into a Vec.
 - `str` has the slice methods (`sum`, `min`, `max`, `windows`, `chunks`) since it is a `&[u8]`.
 - `str.is_empty()`, `len()` on arrays, `is_empty()` on arrays and slices.
 - `str.parse()` reads the number type its result goes to, `i32` when nothing says; `parse<u8>()` names it.
@@ -79,6 +69,7 @@
 - `parse_int`, `parse_float`: `parse()` reads every number type.
 
 ### Fixed
+- A constant named as a std type parameter (`T`, `K`) was never reported unused.
 - Book links to the Memory and Errors chapters were broken; book and std examples printed warnings.
 - `var h = BinaryHeap.new_min()` did not take its type from its first use, as `new()` did.
 - "did you mean" suggested private constants of other modules.
