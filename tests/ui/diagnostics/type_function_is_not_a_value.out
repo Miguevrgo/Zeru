@@ -1,0 +1,29 @@
+status: compile error
+-- stderr
+Error: 'os::Clock.now' is a function, not a value
+    ╭─[ tests/ui/diagnostics/type_function_is_not_a_value.zr:12:17 ]
+    │
+ 12 │     const now = os::Clock.now;
+    │                 ──────┬──────
+    │                       ╰──────── 'os::Clock.now' is a function, not a value
+    │
+    │ Help: call it
+    │           const now = os::Clock.now();
+────╯
+Error: 'S.make' is a function, not a value
+    ╭─[ tests/ui/diagnostics/type_function_is_not_a_value.zr:13:18 ]
+    │
+ 13 │     const make = S.make;
+    │                  ───┬──
+    │                     ╰──── 'S.make' is a function, not a value
+    │
+    │ Help: call it, as in S.make(..)
+────╯
+Error: 'S' is a type, not a value
+    ╭─[ tests/ui/diagnostics/type_function_is_not_a_value.zr:14:15 ]
+    │
+ 14 │     const n = S.n;
+    │               ┬
+    │               ╰── 'S' is a type, not a value
+────╯
+[-] Error: aborting due to previous error

@@ -1,0 +1,15 @@
+import std.os;
+
+struct S {
+    n: i32,
+
+    fn make(n: i32) S {
+        return S { n: n };
+    }
+}
+
+fn main() {
+    const now = os::Clock.now;
+    const make = S.make;
+    const n = S.n;
+}

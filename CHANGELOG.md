@@ -7,6 +7,7 @@
 
 ### Fixed
 - A function called only inside the body of a generic function nothing calls was reported as never used.
+- `Type.function` read without a call said the variable was undeclared and to import what was imported.
 
 ## 0.5.0 (2026-12-01)
 

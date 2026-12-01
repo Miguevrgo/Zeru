@@ -563,6 +563,46 @@ impl FnCx<'_, '_> {
         true
     }
 
+    /// Report `Clock.now` read without a call, or any `Type.name` read as a
+    /// value, since a type is not one; whether it did.
+    fn type_dot(&mut self, object: &Expression, name: &str, span: Span) -> bool {
+        let ExpressionKind::Identifier(type_name) = &object.kind else {
+            return false;
+        };
+        if self.local(type_name).is_some()
+            || self
+                .cx
+                .items
+                .lookup_value(self.scope.module, type_name)
+                .is_some()
+        {
+            return false;
+        }
+        let Some(def) = self
+            .cx
+            .items
+            .lookup_type(self.scope.module, type_name)
+            .filter(|&def| self.cx.items.item(def).kind == ItemKind::Struct)
+        else {
+            return false;
+        };
+        let Some(function) = self.cx.items.method(def, name) else {
+            self.error(format!("'{type_name}' is a type, not a value"), object.span);
+            return true;
+        };
+        let written = format!("{type_name}.{name}");
+        let takes_nothing = self
+            .cx
+            .sig(function)
+            .is_some_and(|sig| sig.params.is_empty());
+        let error = self.error(format!("'{written}' is a function, not a value"), span);
+        match takes_nothing {
+            true => error.help("call it").fix(span, format!("{written}()")),
+            false => error.help(format!("call it, as in {written}(..)")),
+        };
+        true
+    }
+
     /// `i32.MAX` or `f64.MIN`: the largest or the lowest value of a number
     /// type, the most negative for a float.
     fn limit(&mut self, object: &Expression, name: &str, span: Span) -> Option<Expr> {
@@ -744,7 +784,7 @@ impl FnCx<'_, '_> {
     /// `object.name`: a struct's field or a tuple's part, through one pointer
     /// or reference.
     fn field(&mut self, object: &Expression, name: &str, span: Span) -> (Place, Ty) {
-        if self.enum_dot(object, name, span) {
+        if self.enum_dot(object, name, span) || self.type_dot(object, name, span) {
             return (Place::Temp(Box::new(self.error_expr(span))), Types::ERROR);
         }
         let (base, ty) = self.place(object);
