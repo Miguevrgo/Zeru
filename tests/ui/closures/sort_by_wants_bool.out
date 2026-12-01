@@ -1,0 +1,12 @@
+status: compile error
+-- stderr
+Error: This closure must return bool, but this value is i64
+   ╭─[ tests/ui/closures/sort_by_wants_bool.zr:3:24 ]
+   │
+ 3 │     v.sort_by(fn(a, b) b - a);
+   │                        ──┬──
+   │                          ╰──── this is i64
+   │
+   │ Help: sort_by wants whether a goes before b, as a < b; to sort by one value of each element, sort_by_key
+───╯
+[-] Error: aborting due to previous error

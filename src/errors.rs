@@ -47,7 +47,7 @@ pub struct ZeruError {
     label: Option<String>,
     pub notes: Vec<(String, Span)>,
     pub help: Option<String>,
-    fix: Option<(Span, String)>,
+    pub fix: Option<(Span, String)>,
 }
 
 /// Sort `errors` by where they point and drop the repeats, and those an

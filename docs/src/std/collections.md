@@ -93,6 +93,21 @@ for (n, times) in counts {
 println(""); // 4x3 2x1
 ```
 
+`entries()` copies the pairs into a Vec, to sort them or reach them by
+index:
+
+```zeru
+import std.collections.hashmap::{HashMap};
+
+var counts: HashMap<i32, i32> = HashMap.new();
+for n in [4, 2, 4, 7, 7, 4] {
+    *counts.get_or_insert(n, 0) += 1;
+}
+var top = counts.entries();
+top.sort_by(fn(a, b) a.1 > b.1);
+println("{} {}", top[0].0, top[1].0); // 4 7
+```
+
 A tuple of such values is a key too, as the position on a grid:
 
 ```zeru

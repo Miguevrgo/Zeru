@@ -197,6 +197,7 @@ impl<'a> Checker<'a> {
             .map(DefId)
             .filter(|&def| {
                 !self.generics_of_fn(def).is_empty()
+                    && !self.items.is_std(def)
                     && !self.instances.keys().any(|(instance, _)| *instance == def)
             })
             .map(|def| self.items.item(def).decl.span)

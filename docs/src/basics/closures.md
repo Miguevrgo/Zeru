@@ -62,38 +62,30 @@ than calling a function.
 ## Vec methods
 
 A Vec, an array, a slice and a `str` take a closure in `map`, `filter`,
-`any` and `all`; a Vec, a `var` array and a `&var [T]`, in `sort_by`:
+`any` and `all`; a Vec, a `var` array and a `&var [T]`, in `sort_by` and
+`sort_by_key`:
 
 ```zeru
 var v: Vec<i32> = Vec[3, 1, 4, 1, 5];
 println("{}", v.map(fn(x) x * 2)); // [6, 2, 8, 2, 10]
 println("{}", v.filter(fn(x) x > 2)); // [3, 4, 5]
 println("{} {}", v.any(fn(x) x == 4), v.all(fn(x) x > 0)); // true true
-v.sort_by(fn(a, b) b - a);
+v.sort_by(fn(a, b) a > b);
 println("{}", v); // [5, 4, 3, 1, 1]
 ```
 
 `map` gives a new Vec of what the closure returns for each element, and
 `filter` a new Vec with a copy of each element the closure accepts.
 `any` says whether it accepts some element, `all` whether it accepts every
-one. `sort_by` puts the Vec in the order the closure gives: a negative
-number when its first element goes before its second.
-
-The closure returns an `i32`, so `b - a` suits small `i32` values; for
-others, compare and give `-1`, `0` or `1`, which never overflows:
+one. `sort_by` puts the Vec in the order the closure gives: true when its
+first element goes before its second. `sort_by_key` sorts by what the
+closure gives each element, from smallest to largest; a tuple sorts by its
+first field, then the next on a tie:
 
 ```zeru
-var sizes: Vec<i64> = Vec[3_000_000_000, 0, 7];
-sizes.sort_by(fn(a: i64, b: i64) i32 {
-    if a < b {
-        return -1;
-    }
-    if a > b {
-        return 1;
-    }
-    return 0;
-});
-println("{}", sizes); // [0, 7, 3000000000]
+var pairs = Vec[(5, 2), (3, 9), (7, 2)];
+pairs.sort_by_key(fn(p) (p.1, p.0));
+println("{}", pairs); // [(5, 2), (7, 2), (3, 9)]
 ```
 
 ## What a closure is given

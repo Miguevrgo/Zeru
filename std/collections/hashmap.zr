@@ -80,7 +80,7 @@ fn lowest(bits: u32) usize {
 pub struct HashMap<K: Hash, V> {
     groups: Vec<u64>,
     slots: Vec<u32>,
-    entries: Vec<(K, V)>,
+    pairs: Vec<(K, V)>,
     room: usize,
 
     // Returns an empty map.
@@ -96,7 +96,7 @@ pub struct HashMap<K: Hash, V> {
     // println("{}", ages.is_empty()); // true
     // ```
     pub fn new() HashMap<K, V> {
-        return HashMap { groups: Vec.new(), slots: Vec.new(), entries: Vec.new(), room: 0 };
+        return HashMap { groups: Vec.new(), slots: Vec.new(), pairs: Vec.new(), room: 0 };
     }
 
     // Stores `value` under `key`, replacing the value already there.
@@ -114,7 +114,7 @@ pub struct HashMap<K: Hash, V> {
     pub fn insert(var self, key: K, value: V) {
         const found = self.find(&key);
         if found.is_some() {
-            self.entries[self.slots[found.unwrap()] as usize] = (key, value);
+            self.pairs[self.slots[found.unwrap()] as usize] = (key, value);
             return;
         }
         self.add((key, value));
@@ -138,9 +138,9 @@ pub struct HashMap<K: Hash, V> {
         const found = self.find(&key);
         if found.is_none() {
             self.add((key, value));
-            return &var self.entries[self.entries.len() - 1].1;
+            return &var self.pairs[self.pairs.len() - 1].1;
         }
-        return &var self.entries[self.slots[found.unwrap()] as usize].1;
+        return &var self.pairs[self.slots[found.unwrap()] as usize].1;
     }
 
     // Add `entry`, whose key the map does not hold.
@@ -148,14 +148,14 @@ pub struct HashMap<K: Hash, V> {
         if self.room == 0 {
             self.grow();
         }
-        self.entries.push(entry);
-        self.place(self.entries.len() - 1);
+        self.pairs.push(entry);
+        self.place(self.pairs.len() - 1);
     }
 
     // Put the index of entry `index`, whose key no slot holds, in the first
     // free slot of its search.
     fn place(var self, index: usize) {
-        const bits = hash(__zeru_hash_bits(self.entries[index].0));
+        const bits = hash(__zeru_hash_bits(self.pairs[index].0));
         const mask = self.groups.len() / 2 - 1;
         var at = (bits >> 32) as usize & mask;
         var stride: usize = 0;
@@ -193,7 +193,7 @@ pub struct HashMap<K: Hash, V> {
         if found.is_none() {
             return None;
         }
-        return &self.entries[self.slots[found.unwrap()] as usize].1;
+        return &self.pairs[self.slots[found.unwrap()] as usize].1;
     }
 
     // Returns whether there is a value under `key`.
@@ -240,13 +240,13 @@ pub struct HashMap<K: Hash, V> {
         } else {
             self.set_control(slot, DELETED);
         }
-        const last = self.entries.len() - 1;
+        const last = self.pairs.len() - 1;
         if index != last {
-            const moved = self.find(&self.entries[last].0).unwrap();
+            const moved = self.find(&self.pairs[last].0).unwrap();
             self.slots[moved] = index as u32;
-            self.entries.swap(index, last);
+            self.pairs.swap(index, last);
         }
-        const (_, value) = self.entries.pop().unwrap();
+        const (_, value) = self.pairs.pop().unwrap();
         return value;
     }
 
@@ -265,18 +265,37 @@ pub struct HashMap<K: Hash, V> {
     pub fn clear(var self) {
         self.groups.clear();
         self.slots.clear();
-        self.entries.clear();
+        self.pairs.clear();
         self.room = 0;
     }
 
     // Returns how many entries the map holds.
     pub fn len(self) usize {
-        return self.entries.len();
+        return self.pairs.len();
     }
 
     // Returns whether the map holds no entries.
     pub fn is_empty(self) bool {
-        return self.entries.is_empty();
+        return self.pairs.is_empty();
+    }
+
+    // Returns a copy of every entry as a `(key, value)` pair, in the order
+    // `for` walks them.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashmap::{HashMap};
+    //
+    // var votes: HashMap<str, i32> = HashMap.new();
+    // votes.insert("tea", 3);
+    // votes.insert("coffee", 5);
+    // var ranking = votes.entries();
+    // ranking.sort_by(fn(a, b) a.1 > b.1);
+    // println("{}", ranking[0].0); // coffee
+    // ```
+    pub fn entries(self) Vec<(K, V)> {
+        return self.pairs.copy();
     }
 
     // The slot holding `key`: groups are searched in a triangular sequence
@@ -295,7 +314,7 @@ pub struct HashMap<K: Hash, V> {
             var hits = found.0;
             while hits != 0 {
                 const slot = at * 16 + lowest(hits);
-                if self.entries[self.slots[slot] as usize].0 == *key {
+                if self.pairs[self.slots[slot] as usize].0 == *key {
                     return slot;
                 }
                 hits = hits & (hits - 1);
@@ -330,7 +349,7 @@ pub struct HashMap<K: Hash, V> {
     // otherwise, or one to start; seven slots in eight may be taken.
     fn grow(var self) {
         var count: usize = self.groups.len() / 2;
-        if self.entries.len() * 2 >= count * 16 {
+        if self.pairs.len() * 2 >= count * 16 {
             count *= 2;
         }
         if count == 0 {
@@ -339,7 +358,7 @@ pub struct HashMap<K: Hash, V> {
         self.groups = Vec[u64.MAX; count * 2];
         self.slots = Vec[0; count * 16];
         self.room = count * 14;
-        for index in 0..self.entries.len() {
+        for index in 0..self.pairs.len() {
             self.place(index);
         }
     }

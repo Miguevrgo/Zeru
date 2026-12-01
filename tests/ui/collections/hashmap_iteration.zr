@@ -13,6 +13,13 @@ fn main() {
     for (_, times) in &var counts {
         times *= 10;
     }
+    var top = counts.entries();
+    top.sort_by(fn(a, b) a.1 > b.1);
+    counts.clear();
+    println("{}", top);
+    counts.insert(4, 30);
+    counts.insert(2, 20);
+    counts.insert(7, 10);
     counts.remove(&4);
     for (n, times) in counts {
         print("{}x{} ", n, times);

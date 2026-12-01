@@ -51,7 +51,7 @@ const VEC_STD_METHODS: &[&str] = &["dedup", "extend"];
 /// The prelude's methods that only read the elements: slices have them, and
 /// a Vec reaches them through a slice of all of it.
 const SLICE_METHODS: &[&str] = &[
-    "contains", "sum", "min", "max", "windows", "chunks", "map", "filter", "any", "all", "join",
+    "contains", "sum", "product", "min", "max", "windows", "chunks", "map", "filter", "any", "all", "join",
 ];
 
 /// The prelude's methods that move the elements around: a `&var [T]` has
@@ -59,6 +59,7 @@ const SLICE_METHODS: &[&str] = &[
 const SLICE_MUT_METHODS: &[&str] = &[
     "sort",
     "sort_by",
+    "sort_by_key",
     "swap",
     "reverse",
     "rotate_left",
@@ -1324,9 +1325,10 @@ impl FnCx<'_, '_> {
             let sort_by = def == self.cx.prelude_def("__zeru_vec_sort_by");
             if let Some(error) = self.cx.errors.last_mut()
                 && sort_by
-                && error.message.starts_with("This closure must return i32")
+                && error.message.starts_with("This closure must return bool")
             {
-                error.help("sort_by wants an i32: below 0 when a goes before b, 0 when they tie, above 0 after; for the values' own order, sort() is enough");
+                error.fix = None;
+                error.help("sort_by wants whether a goes before b, as a < b; to sort by one value of each element, sort_by_key");
             }
             return self.error_expr(arg.span);
         }

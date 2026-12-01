@@ -1309,10 +1309,16 @@ fn __zeru_vec_sort<T: Ord>(v: &var [T]) {
     __zeru_sort(v, fn(a, b) a < b);
 }
 
-// `v.sort_by(order)`: `v` in the order `order` gives, a negative number
-// when its first element goes before its second.
-fn __zeru_vec_sort_by<T>(v: &var [T], order: fn(T, T) i32) {
-    __zeru_sort(v, fn(a, b) order(a, b) < 0);
+// `v.sort_by(before)`: `v` in the order `before` gives, true when its first
+// element goes before its second.
+fn __zeru_vec_sort_by<T>(v: &var [T], before: fn(T, T) bool) {
+    __zeru_sort(v, before);
+}
+
+// `v.sort_by_key(key)`: `v` in ascending order of what `key` gives each
+// element.
+fn __zeru_vec_sort_by_key<T, K: Ord>(v: &var [T], key: fn(T) K) {
+    __zeru_sort(v, fn(a, b) key(a) < key(b));
 }
 
 // Sort `v` so that no element goes after one it is `less` than. Small
@@ -1645,6 +1651,15 @@ fn __zeru_vec_sum<T: Num>(v: &[T]) T {
     var total = 0 as T;
     for x in v {
         total += x;
+    }
+    return total;
+}
+
+// `v.product()`: the elements multiplied; 1 when there are none.
+fn __zeru_vec_product<T: Num>(v: &[T]) T {
+    var total = 1 as T;
+    for x in v {
+        total *= x;
     }
     return total;
 }

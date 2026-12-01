@@ -1405,10 +1405,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let walked = self.walked(seq.1);
         let seq = match walked {
             Walked::List => seq,
-            Walked::Map => self.field_of(seq.0, seq.1, "entries"),
+            Walked::Map => self.field_of(seq.0, seq.1, "pairs"),
             Walked::Set => {
                 let (members, ty) = self.field_of(seq.0, seq.1, "members");
-                self.field_of(members, ty, "entries")
+                self.field_of(members, ty, "pairs")
             }
         };
         let seq_ty = seq.1;

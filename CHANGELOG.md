@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (since 0.5.0)
+
+### Std
+- `sort_by` takes whether `a` goes before `b`, a `bool`, not an `i32`.
+- `sort_by_key` sorts by what a closure gives each element.
+- `product()` on Vecs, arrays and slices.
+- HashMap `entries()` copies the pairs into a Vec.
+
+### Fixed
+- A constant named as a std type parameter (`T`, `K`) was never reported unused.
+
 ## 0.5.0 (2026-11-30)
 
 ### Language

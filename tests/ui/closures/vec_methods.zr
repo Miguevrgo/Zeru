@@ -8,14 +8,14 @@ fn main() {
     println("{}", v.map(fn(x) x * 2));
     println("{}", v.filter(fn(x) x > 2).map(fn(x) x * 10));
     println("{} {}", v.any(fn(x) x == 4), v.all(fn(x) x > 1));
-    v.sort_by(fn(a, b) b - a);
+    v.sort_by(fn(a, b) a > b);
     println("{}", v);
     println("{}", v[2..].map(fn(x) x + 1));
 
     var words: Vec<String> = Vec[String.from("abc"), String.from("c"), String.from("de")];
     println("{}", words.map(fn(w) w.len()));
     println("{}", words.filter(fn(w) w.len() > 1));
-    words.sort_by(fn(a, b) a.len() as i32 - b.len() as i32);
+    words.sort_by_key(fn(w) w.len());
     println("{}", words);
     words.sort();
     println("{}", words);
@@ -24,7 +24,7 @@ fn main() {
         Person { name: String.from("Ana"), age: 30 },
         Person { name: String.from("Luis"), age: 20 },
     ];
-    people.sort_by(fn(a, b) a.age - b.age);
+    people.sort_by_key(fn(p) p.age);
     println("{}", people.map(fn(p) p.name.copy()));
 
     const size = fn(s: String) usize {
@@ -34,9 +34,9 @@ fn main() {
     println("{} {} {}", size(String.from("xyz")), size(kept), kept);
 
     var marks: Array<i32, 4> = [7, 3, 9, 5];
-    println("{} {} {}", marks.sum(), marks.max().unwrap(), marks.contains(9));
+    println("{} {} {}", marks.sum(), marks.product(), marks.max().unwrap());
     println("{} {}", marks.map(fn(m) m * 10), marks.any(fn(m) m > 8));
-    marks.sort_by(fn(a, b) b - a);
+    marks.sort_by(fn(a, b) a > b);
     marks.rotate_left(1);
     println("{}", marks);
 
@@ -56,6 +56,6 @@ fn main() {
     for i in 0..40 {
         jumbled.push((i * 7919) % 101);
     }
-    jumbled.sort_by(fn(a, b) -1);
+    jumbled.sort_by(fn(a, b) true);
     println("{}", jumbled.len());
 }

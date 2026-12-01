@@ -123,7 +123,7 @@ fn arranged() (Array<i32, 6>, i32) {
     a.sort();
     const back = &var a[3..];
     back[0] = 40;
-    back.sort_by(fn(x, y) y - x);
+    back.sort_by(fn(x, y) x > y);
     return (a, total(&TABLE) * 1000 + total(a[1..4]));
 }
 

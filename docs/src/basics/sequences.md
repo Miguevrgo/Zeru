@@ -77,12 +77,12 @@ The methods:
 | `insert(i, x)`, `remove(i)` | add or take at index `i`, moving the rest |
 | `len()`, `is_empty()`, `capacity()` | sizes |
 | `get(i)` | a reference to element `i`, or `None` past the end |
-| `swap(i, j)`, `sort()`, `sort_by(order)`, `reverse()` | reorder in place |
+| `swap(i, j)`, `sort()`, `sort_by(before)`, `sort_by_key(key)`, `reverse()` | reorder in place |
 | `rotate_left(n)`, `rotate_right(n)` | move every element `n` places, wrapping around |
 | `dedup()` | drop each element equal to the one before it |
 | `chunks(n)` | views of the elements `n` at a time |
 | `windows(n)` | views of every run of `n` elements next to each other |
-| `contains(x)`, `sum()`, `min()`, `max()` | look at the values |
+| `contains(x)`, `sum()`, `product()`, `min()`, `max()` | look at the values |
 | `map(f)`, `filter(keep)`, `any(f)`, `all(f)` | run a [closure](closures.md#vec-methods) on each element |
 | `join(sep)` | for a `Vec<str>`, a `String` of the parts with `sep` between each two |
 | `clear()`, `reserve(n)`, `shrink_to_fit()` | manage the memory |
@@ -137,7 +137,7 @@ println("{} {} {}", middle.len(), middle[0], tail[1]); // 2 20 40
 ```
 
 A slice has the `Vec` methods that only read: `len`, `is_empty`, `contains`, `sum`,
-`min`, `max`, `windows`, `chunks`, `map`, `filter`, `any`, `all` and `join`:
+`product`, `min`, `max`, `windows`, `chunks`, `map`, `filter`, `any`, `all` and `join`:
 
 ```zeru
 const v: Vec<i32> = Vec[9, 4, 7, 1];
@@ -172,7 +172,7 @@ freed, since that could move the elements it points at.
 A slice reads its elements. `&var v[a..b]` makes one that may also change
 them, of type `&var [T]`, from a `var` array or Vec; `&var v` lends all of
 one. Besides the methods that read, it has those that move elements around
-without changing how many there are: `sort`, `sort_by`, `swap`,
+without changing how many there are: `sort`, `sort_by`, `sort_by_key`, `swap`,
 `reverse`, `rotate_left` and `rotate_right`.
 
 ```zeru
