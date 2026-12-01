@@ -51,6 +51,7 @@ is likely a mistake. A warning never stops a build:
 | a variable never read | `const count = 0;` and no read of `count` |
 | a `var` that never changes, which could be `const` | `var name = "Ann";` and no assignment to `name` |
 | a private function or constant never used | `fn helper() { }` that nothing calls |
+| an import nothing uses | `import std.fs;` and no `fs::` in the file |
 | a returned value left unused | `v.pop();`; `var _ = v.pop();` drops it on purpose |
 | code after `return`, `break`, `continue`, `exit` or `assert(false)` | `return; println("done");` |
 | a comparison known before it runs | `x == x`, `n >= 0` with `n` unsigned |

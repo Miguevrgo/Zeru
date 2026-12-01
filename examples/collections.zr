@@ -42,6 +42,15 @@ fn main() {
     }
     println("{} distinct", seen.len());
 
+    var counts = HashMap.new();
+    for word in "a b a c a b".split(" ") {
+        *counts.get_or_insert(word, 0) += 1;
+    }
+    var ranked = counts.entries();
+    ranked.sort_by_key(fn(pair) pair.1);
+    ranked.reverse();
+    println("{} first, counts multiplied {}", ranked[0].0, ranked.map(fn(pair) pair.1).product());
+
     var queue: VecDeque<str> = VecDeque.new();
     queue.push_back("second");
     queue.push_front("first");
