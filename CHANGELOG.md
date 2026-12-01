@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (since 0.5.0)
+
+### Tooling
+- Warnings for imports nothing uses.
+
+### Fixed
+- A function called only inside the body of a generic function nothing calls was reported as never used.
+
 ## 0.5.0 (2026-12-01)
 
 ### Language

@@ -4,7 +4,8 @@
 //! both declare `min`. A module sees its own items, what it
 //! imports and, last, the prelude; never the items of the file importing it.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Program, Statement, StatementKind};
 use crate::errors::{Sources, Span, ZeruError};
@@ -84,6 +85,10 @@ pub struct Items<'a> {
     modules: Vec<Module>,
     methods: HashMap<(DefId, String), DefId>,
     pub errors: Vec<ZeruError>,
+    /// The imports of the program's own files, outside std.
+    pub imports: Vec<(ModuleId, &'a Statement)>,
+    /// Each module and the name it imported that a lookup went through.
+    used: RefCell<HashSet<(ModuleId, String)>>,
 }
 
 impl<'a> Items<'a> {
@@ -94,6 +99,8 @@ impl<'a> Items<'a> {
             modules: Vec::new(),
             methods: HashMap::new(),
             errors: Vec::new(),
+            imports: Vec::new(),
+            used: RefCell::new(HashSet::new()),
         };
         for source in sources {
             let id = ModuleId(items.modules.len() as u32);
@@ -201,7 +208,7 @@ impl<'a> Items<'a> {
 
     /// `import a.b;` lets the importer say `b::x`, and `import a.b::{x, y}`
     /// also `x` for `b::x`.
-    fn import(&mut self, module: ModuleId, source: &SourceModule) {
+    fn import(&mut self, module: ModuleId, source: &'a SourceModule) {
         for statement in &source.program.statements {
             let StatementKind::Import { path, symbols } = &statement.kind else {
                 continue;
@@ -211,6 +218,9 @@ impl<'a> Items<'a> {
                 continue;
             };
             let target = ModuleId(target as u32);
+            if !source.std {
+                self.imports.push((module, statement));
+            }
             self.modules[module.0 as usize]
                 .modules
                 .insert(short.clone(), target);
@@ -352,12 +362,15 @@ impl<'a> Items<'a> {
                 .copied()
         };
         if let Some((module, name)) = path.split_once("::") {
-            return in_module(*here.modules.get(module)?, name);
+            let found = in_module(*here.modules.get(module)?, name);
+            self.used.borrow_mut().insert((from, module.to_string()));
+            return found;
         }
         if let Some(def) = in_module(from, path) {
             return Some(def);
         }
         if let Some((module, name)) = here.imported.get(path) {
+            self.used.borrow_mut().insert((from, path.to_string()));
             return in_module(*module, name);
         }
         in_module(ModuleId::PRELUDE, path).filter(|&def| self.visible(def, from))
@@ -379,6 +392,11 @@ impl<'a> Items<'a> {
         let module = self.item(def).module;
         self.module_name(module)
             .filter(|_| self.modules[module.0 as usize].std)
+    }
+
+    /// Whether a name `module` imported as `name` was looked up.
+    pub fn import_used(&self, module: ModuleId, name: &str) -> bool {
+        self.used.borrow().contains(&(module, name.to_string()))
     }
 
     /// The module code in `from` imports as `name`.

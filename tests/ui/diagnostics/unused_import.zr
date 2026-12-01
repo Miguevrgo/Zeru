@@ -1,0 +1,18 @@
+import std.collections.hashmap::{HashMap};
+import std.collections.hashset::{HashSet};
+import std.collections.vecdeque::{VecDeque};
+import std.fs;
+import std.math;
+import std.os::{Clock, Output};
+
+fn _later<T>(x: T) T {
+    var queue: VecDeque<T> = VecDeque.new();
+    queue.push_back(x);
+    return queue.pop_front().unwrap();
+}
+
+fn main() {
+    const counts: HashMap<i32, i32> = HashMap.new();
+    var _ = Clock.now();
+    println("{} {}", counts.len(), math::abs(-2));
+}

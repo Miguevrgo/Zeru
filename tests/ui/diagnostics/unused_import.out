@@ -1,0 +1,31 @@
+status: exit 0
+-- warnings
+Warning: Import 'std.collections.hashset' is never used
+   ╭─[ tests/ui/diagnostics/unused_import.zr:2:1 ]
+   │
+ 2 │ import std.collections.hashset::{HashSet};
+   │ ─────────────────────┬────────────────────
+   │                      ╰────────────────────── Import 'std.collections.hashset' is never used
+   │
+   │ Help: remove it
+───╯
+Warning: Import 'std.fs' is never used
+   ╭─[ tests/ui/diagnostics/unused_import.zr:4:1 ]
+   │
+ 4 │ import std.fs;
+   │ ───────┬──────
+   │        ╰──────── Import 'std.fs' is never used
+   │
+   │ Help: remove it
+───╯
+Warning: 'Output' is imported but never used
+   ╭─[ tests/ui/diagnostics/unused_import.zr:6:24 ]
+   │
+ 6 │ import std.os::{Clock, Output};
+   │                        ───┬──
+   │                           ╰──── 'Output' is imported but never used
+   │
+   │ Help: remove it from the list
+───╯
+-- stdout
+0 2

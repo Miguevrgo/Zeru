@@ -200,7 +200,15 @@ impl<'a> Checker<'a> {
                     && !self.items.is_std(def)
                     && !self.instances.keys().any(|(instance, _)| *instance == def)
             })
-            .map(|def| self.items.item(def).decl.span)
+            .map(|def| {
+                let decl = self.items.item(def).decl;
+                match &decl.kind {
+                    StatementKind::Function { body, .. } => body
+                        .last()
+                        .map_or(decl.span, |last| decl.span.merge(last.span)),
+                    _ => decl.span,
+                }
+            })
             .collect();
         for (at, item) in self.items.items.iter().enumerate() {
             let def = DefId(at as u32);
@@ -216,7 +224,7 @@ impl<'a> Checker<'a> {
                 || name.starts_with(['_', '#', '!'])
                 || item.owner.is_some() && name == "drop"
                 || unchecked.iter().any(|&body| {
-                    body != item.decl.span && self.sources.word_in(body, name).is_some()
+                    body.start != item.decl.span.start && self.sources.word_in(body, name).is_some()
                 })
             {
                 continue;
@@ -234,6 +242,36 @@ impl<'a> Checker<'a> {
             warning.help(format!("remove it, or name it '_{name}' to keep it unused"));
             if let Some(at) = named {
                 warning.fix(Span::new(at.start, at.start), "_");
+            }
+        }
+        for &(module, statement) in &self.items.imports {
+            let StatementKind::Import { path, symbols } = &statement.kind else {
+                continue;
+            };
+            let used = |name: &str| {
+                self.items.import_used(module, name)
+                    || unchecked
+                        .iter()
+                        .any(|&body| self.sources.word_in(body, name).is_some())
+            };
+            let symbols = symbols.as_deref().unwrap_or_default();
+            let unused: Vec<&String> = symbols.iter().filter(|s| !used(s)).collect();
+            if unused.len() == symbols.len() && !used(path.last().map_or("", |s| s)) {
+                self.warn(
+                    format!("Import '{}' is never used", path.join(".")),
+                    statement.span,
+                )
+                .help("remove it")
+                .fix(statement.span, "");
+                continue;
+            }
+            for symbol in unused {
+                let at = self.sources.word_in(statement.span, symbol);
+                self.warn(
+                    format!("'{symbol}' is imported but never used"),
+                    at.unwrap_or(statement.span),
+                )
+                .help("remove it from the list");
             }
         }
     }
