@@ -29,6 +29,24 @@ pub struct HashSet<K: Hash> {
         return HashSet { members: HashMap.new() };
     }
 
+    // Returns an empty set with room for `n` members, so adding that many
+    // never grows it.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashset::{HashSet};
+    //
+    // var seen: HashSet<i32> = HashSet.with_capacity(3);
+    // for n in [4, 7, 4] {
+    //     var _ = seen.insert(n);
+    // }
+    // println("{}", seen.len()); // 2
+    // ```
+    pub fn with_capacity(n: usize) HashSet<K> {
+        return HashSet { members: HashMap.with_capacity(n) };
+    }
+
     // Adds `key` and returns whether it was new.
     //
     // # Examples

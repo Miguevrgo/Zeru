@@ -21,4 +21,12 @@ fn main() {
         i += 1;
     }
     println("{} {}", m.len(), ok);
+    var sized: HashMap<i64, i64> = HashMap.with_capacity(5000);
+    const groups = sized.groups.len();
+    i = 0;
+    while i < 5000 {
+        sized.insert(i, i);
+        i += 1;
+    }
+    println("{} {}", sized.len(), sized.groups.len() == groups);
 }

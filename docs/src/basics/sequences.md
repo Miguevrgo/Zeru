@@ -80,8 +80,8 @@ The methods:
 | `swap(i, j)`, `sort()`, `sort_by(before)`, `sort_by_key(key)`, `reverse()` | reorder in place |
 | `rotate_left(n)`, `rotate_right(n)` | move every element `n` places, wrapping around |
 | `dedup()` | drop each element equal to the one before it |
-| `chunks(n)` | views of the elements `n` at a time |
-| `windows(n)` | views of every run of `n` elements next to each other |
+| `chunks(n)` | views of the elements `n` at a time, without overlapping: `[1, 2, 3, 4, 5]` gives `[1, 2], [3, 4], [5]` |
+| `windows(n)` | views of every run of `n` elements, overlapping: `[1, 2, 3, 4]` gives `[1, 2], [2, 3], [3, 4]` |
 | `contains(x)`, `sum()`, `product()`, `min()`, `max()` | look at the values |
 | `map(f)`, `filter(keep)`, `any(f)`, `all(f)` | run a [closure](closures.md#vec-methods) on each element |
 | `join(sep)` | for a `Vec<str>`, a `String` of the parts with `sep` between each two |

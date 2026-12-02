@@ -2,6 +2,9 @@
 
 ## Unreleased (since 0.5.0)
 
+### Std
+- HashMap and HashSet `with_capacity(n)`.
+
 ### Tooling
 - Warnings for imports nothing uses.
 

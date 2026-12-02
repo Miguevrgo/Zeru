@@ -16,7 +16,8 @@ import std.collections.binary_heap::{BinaryHeap};
 | `VecDeque<T>` | a queue open at both ends | `push_back`, `push_front`, `pop_front`, `pop_back`, `front`, `back`, `at` |
 | `BinaryHeap<T>` | values, largest (or smallest) out first | `push`, `pop`, `peek` |
 
-All of them also have `new()`, `len()`, `is_empty()` and `clear()`.
+All of them also have `new()`, `len()`, `is_empty()` and `clear()`;
+HashMap and HashSet also `with_capacity(n)`, room for `n` entries before they grow.
 
 ## HashMap and HashSet
 

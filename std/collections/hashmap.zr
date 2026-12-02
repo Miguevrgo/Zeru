@@ -99,6 +99,33 @@ pub struct HashMap<K: Hash, V> {
         return HashMap { groups: Vec.new(), slots: Vec.new(), pairs: Vec.new(), room: 0 };
     }
 
+    // Returns an empty map with room for `n` entries, so adding that many
+    // never grows it.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashmap::{HashMap};
+    //
+    // var squares: HashMap<i32, i32> = HashMap.with_capacity(100);
+    // for n in 0..100 {
+    //     squares.insert(n, n * n);
+    // }
+    // println("{}", *squares.get(&9).unwrap()); // 81
+    // ```
+    pub fn with_capacity(n: usize) HashMap<K, V> {
+        var count: usize = 1;
+        while count * 14 < n {
+            count *= 2;
+        }
+        return HashMap {
+            groups: Vec[u64.MAX; count * 2],
+            slots: Vec[0; count * 16],
+            pairs: Vec.with_capacity(n),
+            room: count * 14,
+        };
+    }
+
     // Stores `value` under `key`, replacing the value already there.
     //
     // # Examples
