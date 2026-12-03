@@ -50,7 +50,7 @@ v.map(fn(x) x * 2)  v.filter(fn(x) x > 0)  v.any(..)  v.all(..)  v.sort_by(fn(a,
 
 ```zeru,ignore
 if x > 0 { ... } else if x == 0 { ... } else { ... }
-var sign = if x < 0 { -1 } else { 1 };   // one expression, or a block that returns
+const sign = if x < 0 { -1 } else { 1 }; // one expression, or a block that returns
 while running { ... break; ... continue; ... }
 for i in 0..10 { ... }            // 0 to 9
 for i in 1..=10 { ... }           // 1 to 10
@@ -59,13 +59,13 @@ for i, x in list { ... }          // with its index
 for x in &var list { x += 1; }    // change each element
 for (a, b) in pairs { ... }       // each tuple taken apart
 for (x, y) in zip(xs, ys) { ... } // two lists side by side
-var name = match day {
+const name = match day {
     Day::Sat | Day::Sun => "weekend",
     default => "weekday",
 };
-var size = match n { 0 => "none", 1..=9 => "few", x if x < 0 => "negative", default => "many" };
-var half = match b { 0..=127 => "low", 128..=255 => "high" };   // b: u8, every value taken: no default
-var op = match word { "+" | "plus" => 1, "-" => 2, default => 0 };   // text too
+const size = match n { 0 => "none", 1..=9 => "few", x if x < 0 => "negative", default => "many" };
+const half = match b { 0..=127 => "low", 128..=255 => "high" }; // b: u8, every value taken: no default
+const op = match word { "+" | "plus" => 1, "-" => 2, default => 0 }; // text too
 match (a, b) { (Some(x), Some(y)) => .., (Some(x), None) | (None, Some(x)) => .., (None, None) => .. }
 ```
 
@@ -77,22 +77,22 @@ var v = Vec[1, 2];                  var empty: Vec<str> = Vec.new();
 var grid = Vec[Vec[0; width]; height];   // n known as it runs
 v.push(3);  v.pop();  v.len();  v[0];  v.get(9);  v.sort();  v.reverse();  v.copy();
 v.extend(&other);  v.extend(other[1..]);   // a copy of each element of a slice
-var part = v[1..];  v[1..=2];       // a slice, &[i32]; ..= includes its end
+const part = v[1..];  v[1..=2];     // a slice, &[i32]; ..= includes its end
 var front = &var v[..2];  front.sort();   // a slice that writes, &var [i32]
-var t = (1, true);  t.0;
+const t = (1, true);  t.0;
 ```
 
 ## Text ([more](basics/text.md))
 
 ```zeru,ignore
-var s: str = "hello";               s.len();  s[0];  s[1..3];
+const s: str = "hello";             s.len();  s[0];  s[1..3];
 s.is_empty();  b as str;           // b: u8, its one-byte text
 s.split();  s.split(",");  s.lines();  s.contains("a");  s.find("a");  s.trim();  s.starts_with("he");  s.parse();  s.parse<f64>();
 var owned = String.from("hi");      owned.extend("!");  owned.push('?');
-var csv = s.split(",").join(";");  // a String, the parts with ";" between
+const csv = s.split(",").join(";");  // a String, the parts with ";" between
 println("{} and {}", 1, "two");     println("{}", v);  // [1, 2]
 println("{:.2} {:>5} {:08b} {:x}", 2.0 / 3.0, "ab", 5, 255);  // 0.67    ab 00000101 ff
-var line = format("{}: {}", 3, "ok");  // the same text as a String
+const line = format("{}: {}", 3, "ok");  // the same text as a String
 ```
 
 ## Structs, enums, traits ([more](structure/structs.md))
@@ -135,13 +135,13 @@ pub fn shared() { ... }              // usable from other files
 ## Memory ([more](memory/index.html))
 
 ```zeru,ignore
-var b = a;              // copies plain data, moves a Vec, String or owner
-var c = a.copy();       // an explicit copy of what a owns
-var old = replace(&var p.name, String.new());   // take a value out, leave another
+const b = a;            // copies plain data, moves a Vec, String or owner
+const c = a.copy();     // an explicit copy of what a owns
+const old = replace(&var p.name, String.new()); // take a value out, leave another
 fn read(v: &Vec<i32>)       read(&v);         // borrow to read
 fn change(v: &var Vec<i32>) change(&var v);   // borrow to change
 *r = 5;                 // write through a reference
-var p: *u8 = &bytes[0]; // raw pointer, unchecked
+const p: *u8 = &bytes[0]; // raw pointer, unchecked
 ```
 
 ## Errors ([more](errors/index.html))
@@ -154,7 +154,7 @@ const done: ! = save(..);                     // ! goes wherever a type does: a 
 const found = if hit { n } else { None };     // n: i32 makes it i32?
 x.is_some()  x.is_none()  x.is_ok()  x.is_err()  x.unwrap()  x.unwrap_err()
 x == 3  x != y                    // a T? compared with a value or another T?
-var n = parse(text)!;    // returns the error from this function
+const n = parse(text)!;  // returns the error from this function
 save(path);              // error: a result is never ignored
 var i = find(list)?;     // returns None from this function
 match r { Ok(v) => .., Err(code) => .. }

@@ -77,12 +77,9 @@ socket's `Handle`, and `net::wait(handles, ms)` waits until some of them
 are ready and returns their indexes:
 
 ```zeru,ignore
-var handles: Vec<net::Handle> = Vec.new();
-handles.push(listener.handle());
-for client in clients {
-    handles.push(client.handle());
-}
-var ready = net::wait(&handles, None).unwrap();
+var handles = Vec[listener.handle()];
+handles.extend(&clients.map(fn(client) client.handle()));
+const ready = net::wait(&handles, None).unwrap();
 ```
 
 Index 0 ready means a new connection waits to be accepted; any other means

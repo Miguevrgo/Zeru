@@ -21,11 +21,8 @@ fn main() {
     println("listening on {}", listener.local_addr().unwrap());
     var clients: Vec<net::TcpStream> = Vec.new();
     while true {
-        var handles: Vec<net::Handle> = Vec.new();
-        handles.push(listener.handle());
-        for client in clients {
-            handles.push(client.handle());
-        }
+        var handles = Vec[listener.handle()];
+        handles.extend(&clients.map(fn(client) client.handle()));
         const ready = net::wait(&handles, None).unwrap();
         var closed: Vec<usize> = Vec.new();
         for index in ready {
