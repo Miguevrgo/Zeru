@@ -1196,9 +1196,18 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     iterable.span,
                 );
             }
-            let (start, end) = self.operands(start, end, None);
+            let int = |e: &Expression| match &e.kind {
+                ExpressionKind::Prefix {
+                    operator: Token::Minus,
+                    right,
+                } => matches!(right.kind, ExpressionKind::Int(_)),
+                kind => matches!(kind, ExpressionKind::Int(_)),
+            };
+            let counter = (int(start) && int(end)).then(|| self.counter_var(iterable.span));
+            let (start, end) = self.operands(start, end, counter);
             let ty = match (start.ty, end.ty) {
                 (a, b) if self.cx.types.is_error(a) || self.cx.types.is_error(b) => Types::ERROR,
+                (a, b) if a == b && Some(a) == counter => a,
                 (a, b) if a == b && self.cx.types.as_int(a).is_some() => a,
                 (a, b) => {
                     let (a, b) = (self.ty(a), self.ty(b));

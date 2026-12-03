@@ -47,6 +47,16 @@ impl FnCx<'_, '_> {
         self.cx.types.intern(TyKind::Infer(var))
     }
 
+    /// The type of `i` in `for i in a..b` with both bounds written as numbers:
+    /// a local variable the first use that says it decides, else `i32`.
+    pub(super) fn counter_var(&mut self, span: Span) -> Ty {
+        let ty = self.new_var("T", "range", span);
+        let var = self.vars.last_mut().expect("just made");
+        var.local = true;
+        var.literal = Some(Types::I32);
+        ty
+    }
+
     /// For `var x = T.new()` with no type written: `T` with a local variable
     /// for each of its type arguments, so the uses of `x` that follow decide
     /// them. `Vec` through `new` or `with_capacity`, and a generic struct
@@ -164,11 +174,14 @@ impl FnCx<'_, '_> {
         let TyKind::Infer(at) = *self.cx.types.kind(ty) else {
             return None;
         };
-        if self.vars[at as usize].local {
+        let var = &mut self.vars[at as usize];
+        if var.local && var.literal.is_none() {
             self.bind(at, default);
             return None;
         }
-        let var = &mut self.vars[at as usize];
+        if var.local {
+            return Some(ty);
+        }
         if var.literal != Some(Types::F64) {
             var.literal = Some(default);
         }
@@ -188,6 +201,14 @@ impl FnCx<'_, '_> {
     fn bind(&mut self, var: u32, ty: Ty) -> bool {
         if self.cx.types.has(ty, &|kind| *kind == TyKind::Infer(var)) {
             return false;
+        }
+        let counter = self.vars[var as usize].local && self.vars[var as usize].literal.is_some();
+        if counter && self.cx.types.as_int(ty).is_none() && !self.cx.types.is_error(ty) {
+            let TyKind::Infer(other) = *self.cx.types.kind(ty) else {
+                return false;
+            };
+            let this = self.cx.types.intern(TyKind::Infer(var));
+            return self.bind(other, this);
         }
         self.vars[var as usize].value = Some(ty);
         true
@@ -326,18 +347,52 @@ impl FnCx<'_, '_> {
         resolved
     }
 
+    /// Whether `ty` is a range's counter not yet decided.
+    pub(super) fn open_counter(&self, ty: Ty) -> bool {
+        let mut ty = ty;
+        while let TyKind::Infer(var) = *self.cx.types.kind(ty) {
+            let var = &self.vars[var as usize];
+            match var.value {
+                Some(value) => ty = value,
+                None => return var.local && var.literal.is_some(),
+            }
+        }
+        false
+    }
+
+    /// The type of a read of a range's counter not yet decided, `ty`: the
+    /// integer type `expected` holds, still open when that is a variable too,
+    /// else `i32`. None when `ty` is no such counter.
+    pub(super) fn counter(&mut self, ty: Ty, expected: Option<Ty>) -> Option<Ty> {
+        let ty = self.resolve(ty);
+        let TyKind::Infer(var) = *self.cx.types.kind(ty) else {
+            return None;
+        };
+        let Var { local, literal, .. } = self.vars[var as usize];
+        let default = literal.filter(|_| local)?;
+        let expected = expected.map(|ty| self.resolve(ty));
+        match expected.map(|ty| self.cx.types.kind(ty).clone()) {
+            Some(TyKind::Infer(_)) => return Some(ty),
+            Some(_) if self.cx.types.as_int(expected?).is_some() => self.bind(var, expected?),
+            _ => self.bind(var, default),
+        };
+        Some(self.resolve(ty))
+    }
+
     /// `expr` with its type as far as known, unless that is still a local
     /// variable: a value taken out of a `var x = T.new()` before anything
     /// said what `x` holds, which is then reported, and the variable taken
     /// as an error from there on.
     pub(super) fn known(&mut self, mut expr: Expr) -> Expr {
         expr.ty = self.resolve(expr.ty);
-        if !matches!(self.cx.types.kind(expr.ty), TyKind::Infer(_))
-            || !self.open(expr.ty, expr.span)
-        {
+        if !matches!(self.cx.types.kind(expr.ty), TyKind::Infer(_)) {
             return expr;
         }
-        self.error_expr(expr.span)
+        if self.open(expr.ty, expr.span) {
+            return self.error_expr(expr.span);
+        }
+        expr.ty = self.resolve(expr.ty);
+        expr
     }
 
     /// Whether `ty` still holds a local variable, which is then reported at
@@ -350,6 +405,9 @@ impl FnCx<'_, '_> {
         }) else {
             return false;
         };
+        if let Some(default) = self.vars[var as usize].literal {
+            return !self.bind(var, default);
+        }
         let call = self.vars[var as usize].call.clone();
         self.bind(var, Types::ERROR);
         self.error(
@@ -365,6 +423,16 @@ impl FnCx<'_, '_> {
     /// earlier error may be why; with no error, all are written into the
     /// body and its locals.
     pub(super) fn settle_locals(&mut self, block: &mut Block) {
+        for var in 0..self.vars.len() {
+            let ty = self.cx.types.intern(TyKind::Infer(var as u32));
+            let ty = self.resolve(ty);
+            if let (Some(default), &TyKind::Infer(open)) =
+                (self.vars[var].literal, self.cx.types.kind(ty))
+                && self.vars[var].local
+            {
+                self.bind(open, default);
+            }
+        }
         let quiet = self.cx.errors.len() > self.errors_before;
         let mut reported = Vec::new();
         for var in 0..self.vars.len() {

@@ -202,9 +202,9 @@ fn addr_text(raw: &Raw) String {
         }
     } else {
         var group: Array<u64, 8> = [0; 8];
-        var skip = 8;
-        var skipped = 0;
-        var run = 0;
+        var skip: usize = 8;
+        var skipped: usize = 0;
+        var run: usize = 0;
         for i in 0..8 {
             group[i] = ((raw.bytes[8 + 2 * i] as u64) << 8) | raw.bytes[9 + 2 * i] as u64;
             run += 1;
@@ -217,7 +217,7 @@ fn addr_text(raw: &Raw) String {
             }
         }
         text.push('[');
-        var i = 0;
+        var i: usize = 0;
         while i < 8 {
             if i == skip {
                 text.extend("::");

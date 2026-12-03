@@ -93,6 +93,18 @@ for i in 1..=5 {
 println("{}", total); // 15
 ```
 
+With both ends written as numbers, `i` takes the type of its first use
+that says one, as a `Vec<i64>` it is pushed into, and is an `i32` when
+none does. An index takes any integer, so it decides nothing:
+
+```zeru
+var big: Vec<i64> = Vec.new();
+for i in 0..3 {
+    big.push(i);
+}
+println("{}", big); // [0, 1, 2]
+```
+
 Over an array, a `Vec` or a string, `for` gives each element in turn, and
 with two names also its index:
 

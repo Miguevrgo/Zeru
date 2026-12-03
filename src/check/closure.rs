@@ -79,6 +79,11 @@ impl FnCx<'_, '_> {
             .types
             .new_closure(params.clone(), known.unwrap_or(Types::VOID));
 
+        for outer in self.visible() {
+            if self.cx.sources.word_in(span, &outer.name).is_some() {
+                self.counter(outer.ty, None);
+            }
+        }
         let outer = self.visible();
         let in_instance = self.in_instance;
         let mut inner = FnCx::new(self.cx, scope, known.unwrap_or(Types::VOID));

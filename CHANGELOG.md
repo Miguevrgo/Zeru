@@ -2,6 +2,9 @@
 
 ## Unreleased (since 0.5.0)
 
+### Language
+- `for i in 0..1000` takes the type of the first use of `i` that says one, `i32` when none does.
+
 ### Std
 - HashMap and HashSet `with_capacity(n)`.
 

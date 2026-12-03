@@ -1,0 +1,13 @@
+fn ratios() {
+    for i in 0..3 {
+        const ratio: f64 = i;
+    }
+}
+
+fn main() {
+    var bytes: Vec<u8> = Vec.new();
+    for i in 0..300 {
+        bytes.push(i);
+    }
+    ratios();
+}

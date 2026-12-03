@@ -131,7 +131,10 @@ impl FnCx<'_, '_> {
         let expected = expected.map(|ty| self.resolve(ty));
         let errors = self.cx.errors.len();
         let expr = self.expr_inner(e, expected);
-        let expr = self.known(expr);
+        let expr = match self.counter(expr.ty, expected) {
+            Some(ty) => Expr { ty, ..expr },
+            None => self.known(expr),
+        };
         let named = matches!(e.kind, ExpressionKind::Identifier(_));
         if self.cx.errors.len() == errors && !named {
             self.check_constant(&expr);
@@ -737,9 +740,9 @@ impl FnCx<'_, '_> {
     pub(super) fn place_expecting(&mut self, e: &Expression, expected: Option<Ty>) -> (Place, Ty) {
         let span = e.span;
         if let ExpressionKind::Identifier(name) = &e.kind
-            && let Some(variable) = self.variable(name)
+            && let Some((place, ty)) = self.variable(name)
         {
-            return variable;
+            return (place, self.counter(ty, expected).unwrap_or(ty));
         }
         match &e.kind {
             ExpressionKind::Get { object, name } => match self.limit(object, name, span) {
@@ -828,8 +831,17 @@ impl FnCx<'_, '_> {
     fn index(&mut self, left: &Expression, index: &Expression, span: Span) -> (Place, Ty) {
         let (base, base_ty) = self.place(left);
         let (base, base_ty) = self.through_ref(base, base_ty, left.span);
-        let index_expr = self.expr(index, Some(Types::USIZE));
-        if self.cx.types.as_int(index_expr.ty).is_none() && !self.cx.types.is_error(index_expr.ty) {
+        let counter = match &index.kind {
+            ExpressionKind::Identifier(name) => self
+                .variable(name)
+                .map(|(_, ty)| ty)
+                .filter(|&ty| self.open_counter(ty)),
+            _ => None,
+        };
+        let index_expr = self.expr(index, Some(counter.unwrap_or(Types::USIZE)));
+        let ty = self.resolve(index_expr.ty);
+        let open = matches!(self.cx.types.kind(ty), TyKind::Infer(_));
+        if !open && self.cx.types.as_int(ty).is_none() && !self.cx.types.is_error(ty) {
             let shown = self.ty(index_expr.ty);
             self.error(format!("Index must be an integer, got {shown}"), index.span);
         }

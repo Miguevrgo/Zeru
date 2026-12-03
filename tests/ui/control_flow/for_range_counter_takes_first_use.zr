@@ -1,0 +1,30 @@
+fn squares() Array<i32, 4> {
+    var table: Array<i32, 4> = [0; 4];
+    for i in 0..4 {
+        table[i] = i * i;
+    }
+    return table;
+}
+
+fn main() {
+    var wide: Vec<i64> = Vec.new();
+    for i in 0..3 {
+        wide.push(i + 1);
+    }
+    var small: Vec<u8> = Vec.new();
+    for i in 0..3 {
+        small.push(i);
+    }
+    var total = 0;
+    for i in 1..5 {
+        total += i;
+    }
+    var found = 0;
+    for i in 0..4 {
+        const twice = fn() i32 {
+            return i * 2;
+        };
+        found += twice();
+    }
+    println("{} {} {} {} {}", squares(), wide, small.len(), total, found);
+}
