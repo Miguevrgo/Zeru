@@ -1,0 +1,8 @@
+status: exit 0
+-- stdout
+3 16
+[5, 1, 8, 3, 5, 1]
+11 14 11
+k5 k1 k8 k3 k5 k1 b5 b8 b5
+ab
+5 8 5

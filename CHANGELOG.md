@@ -7,6 +7,7 @@
 
 ### Std
 - HashMap and HashSet `with_capacity(n)`.
+- `for x in v.filter(f)` walks `v` without making a Vec when the loop cannot change what `f` reads.
 
 ### Tooling
 - Warnings for imports nothing uses.

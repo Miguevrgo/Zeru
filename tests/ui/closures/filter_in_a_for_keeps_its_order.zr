@@ -1,0 +1,37 @@
+fn main() {
+    var limit = 2;
+    var v = Vec[5, 1, 8, 3];
+    var log = 0;
+    for n in v.filter(fn(x) x > limit) {
+        limit = n;
+        log += n;
+    }
+    println("{} {}", limit, log);
+    for n in v.filter(fn(x) x > 0) {
+        if v.len() < 6 {
+            v.push(n);
+        }
+    }
+    println("{}", v);
+    var count = 0;
+    for n in v.filter(fn(x) { count += 1; return x > 4; }) {
+        print("{} ", count + n);
+    }
+    println("");
+    for n in v.filter(fn(x) { print("k{} ", x); return x > 4; }) {
+        print("b{} ", n);
+    }
+    println("");
+    const names = Vec[String.from("ab"), String.from("c")];
+    for name in names.filter(fn(s) s.len() > 1) {
+        print("{} ", name);
+    }
+    println("");
+    var bound = 3;
+    const r = &var bound;
+    for n in v.filter(fn(x) x > bound) {
+        *r = 100;
+        print("{} ", n);
+    }
+    println("");
+}
