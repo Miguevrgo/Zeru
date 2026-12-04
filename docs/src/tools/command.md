@@ -108,7 +108,7 @@ lists the passes as they finish, then each failure with what it printed.
 For the file above, whose second test is wrong:
 
 ```text
-   Compiling v0.5.0 (main.zr)
+   Compiling v0.5.1 (main.zr)
     Finished unoptimized + debug info in 0.012s
 [PASS] main.zr:L10 add sums
 [FAIL] main.zr:L14 text becomes a number
