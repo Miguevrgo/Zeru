@@ -65,6 +65,22 @@ jobs:
         with:
           key: ${{ matrix.name }}
       - run: cargo test --release --verbose
+      # Nightly and release ship this binary, the one just tested, with std:
+      # as .tar.zst, and as .tar.gz for systems without zstd.
+      - name: Package
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          mkdir -p dist/zeru/bin
+          cp target/release/zeru dist/zeru/bin/
+          cp -r std dist/zeru/
+          tar -C dist/zeru -I 'zstd -19 -T0' -cf dist/zeru-linux-generic.tar.zst bin std
+          tar -C dist/zeru -czf dist/zeru-linux-generic.tar.gz bin std
+          rm -r dist/zeru
+      - uses: actions/upload-artifact@v7
+        if: matrix.name == 'linux-x86_64'
+        with:
+          name: dist
+          path: dist/
 
   # Single gate to require in branch protection: adding or renaming a job above
   # then needs no settings change.

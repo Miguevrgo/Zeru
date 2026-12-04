@@ -1,55 +1,30 @@
 name: Upload Binaries to Release
 
+# A published release gets the archives CI built and tested for its commit.
+# x86_64 Linux only: std reaches the kernel through Linux syscalls in x86_64
+# asm, so a compiler built for anything else could not build a program.
 on:
   release:
     types: [published]
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
-  # x86_64 Linux only: std reaches the kernel through Linux syscalls in x86_64
-  # asm, so a compiler built for anything else could not build a program.
-  upload-assets:
-    name: Build & Upload
+  upload:
+    name: Upload
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-llvm
-
-      - name: Build Binary
-        run: cargo build --release
-
-      - name: Prepare Binary
-        run: |
-          mkdir -p dist
-          cp target/release/zeru dist/zeru-linux-generic
-
-      - name: Upload to Release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: dist/*
+      - name: Upload what CI built for this commit
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  upload-std:
-    name: Bundle & Upload std
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-
-      - name: Bundle std library
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          mkdir -p dist
-          tar -czf dist/zeru-std.tar.gz std/
-
-      - name: Upload std to Release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: dist/zeru-std.tar.gz
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
+          sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          run=$(gh run list --workflow ci.yml --commit "$sha" --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId')
+          [ -n "$run" ] || { echo "No CI run passed for $sha"; exit 1; }
+          gh run download "$run" --name dist --dir dist
+          gh release upload "$TAG" dist/*

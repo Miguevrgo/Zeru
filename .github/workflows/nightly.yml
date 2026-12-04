@@ -1,7 +1,8 @@
 name: Nightly
 
 # Each main commit that passes CI replaces the `nightly` prerelease, which
-# `zeru update` installs; /releases/latest skips prereleases.
+# `zeru update` installs; /releases/latest skips prereleases. It ships the
+# archives CI built and tested for that commit.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -10,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: nightly
@@ -20,24 +22,17 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-
-      - uses: ./.github/actions/setup-llvm
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build
-        run: |
-          cargo build --release
-          mkdir -p dist
-          cp target/release/zeru dist/zeru-linux-generic
-          tar -czf dist/zeru-std.tar.gz std/
+          name: dist
+          path: dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Replace the nightly release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           gh release delete nightly --cleanup-tag --yes || true

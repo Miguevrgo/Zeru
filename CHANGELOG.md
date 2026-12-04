@@ -11,6 +11,7 @@
 
 ### Tooling
 - Warnings for imports nothing uses.
+- Releases come as one `.tar.zst` with the compiler and std, and a `.tar.gz` the installer falls back to without zstd.
 
 ### Fixed
 - A function called only inside the body of a generic function nothing calls was reported as never used.

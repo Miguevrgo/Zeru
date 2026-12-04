@@ -4,6 +4,7 @@ set -euo pipefail
 GREEN="\033[1;32m"
 RED="\033[1;31m"
 CYAN="\033[1;36m"
+YELLOW="\033[1;33m"
 BOLD="\033[1m"
 RESET="\033[0m"
 
@@ -13,6 +14,7 @@ err() {
     exit 1
 }
 info() { echo -e "  ${CYAN}→${RESET}  $*"; }
+warn() { echo -e "  ${YELLOW}!${RESET}  $*" >&2; }
 
 REPO="Miguevrgo/Zeru"
 ZERU_HOME="${HOME}/.zeru"
@@ -39,17 +41,20 @@ ok "Release: ${LATEST}"
 BASE_URL="https://github.com/${REPO}/releases/download/${LATEST}"
 FRESH="?t=$(date +%s)"
 
-info "Downloading binary..."
-curl -fsSL --progress-bar "${BASE_URL}/zeru-linux-generic${FRESH}" -o "${ZERU_BIN}/zeru.new" ||
-    err "Failed to download binary"
-chmod +x "${ZERU_BIN}/zeru.new"
-mv "${ZERU_BIN}/zeru.new" "${ZERU_BIN}/zeru"
+info "Downloading Zeru..."
+UNPACKED=$(mktemp -d)
+trap 'rm -rf "${UNPACKED}"' EXIT
+if ! curl -fsSL --progress-bar "${BASE_URL}/zeru-linux-generic.tar.zst${FRESH}" |
+    tar -I zstd -x -C "${UNPACKED}" 2>/dev/null; then
+    warn "Could not unpack the zstd archive (is zstd installed?); downloading the gzip one"
+    rm -rf "${UNPACKED:?}"/*
+    curl -fsSL --progress-bar "${BASE_URL}/zeru-linux-generic.tar.gz${FRESH}" |
+        tar -xz -C "${UNPACKED}" ||
+        err "Failed to download Zeru"
+fi
+mv "${UNPACKED}/bin/zeru" "${ZERU_BIN}/zeru"
 ok "Binary installed to ${ZERU_BIN}/zeru"
-
-info "Downloading std library..."
-curl -fsSL --progress-bar "${BASE_URL}/zeru-std.tar.gz${FRESH}" |
-    tar -xz -C "${ZERU_STD}" --strip-components=1 ||
-    err "Failed to download std library"
+cp -r "${UNPACKED}/std/." "${ZERU_STD}/"
 ok "Std library installed to ${ZERU_STD}"
 
 echo ""
