@@ -1,0 +1,28 @@
+fn main() {
+    const v = Vec["A", "B", "C"];
+    println("{}", v.combinations(2));
+    println("{}", v.combinations_with_replacement(2));
+    println("{}", v.permutations(2));
+    println("{} {} {}", v.combinations(0), v.permutations(4), v[..0].combinations_with_replacement(1));
+    var nums = Vec[1, 2, 3, 4];
+    var kept: Vec<Vec<i32>> = Vec.new();
+    for p in nums.permutations(3) {
+        if p[0] == 2 {
+            continue;
+        }
+        if p[0] == 3 {
+            break;
+        }
+        kept.push(p.copy());
+    }
+    println("{}", kept);
+    for c in nums.combinations(1) {
+        nums.push(c[0] * 10);
+    }
+    println("{}", nums);
+    const words = Vec[String.from("x"), String.from("y")];
+    for c in words.combinations_with_replacement(2) {
+        print("{}{} ", c[0], c[1]);
+    }
+    println("");
+}

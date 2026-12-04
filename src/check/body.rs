@@ -3,7 +3,7 @@
 
 use crate::ast::{Expression, ExpressionKind, Names, Statement, StatementKind};
 use crate::errors::{Span, ZeruError};
-use crate::items::DefId;
+use crate::items::{DefId, ModuleId};
 use crate::tir::{
     self, Block, Builtin, Expr, ExprKind, LocalId, Place, Stmt, StmtKind, Unpack, Walk,
 };
@@ -1331,6 +1331,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
             let stmts = vec![keep, Stmt { kind: fused, span }];
             return StmtKind::Block(Block { stmts });
         }
+        if index.is_none()
+            && let [walk] = &walks[..]
+            && let Some(stmts) = self.fuse_picks(iterable, walk, &body)
+        {
+            return StmtKind::Block(Block { stmts });
+        }
         StmtKind::ForEach {
             index,
             walks,
@@ -1423,6 +1429,86 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }],
         };
         Some((stmt, Place::Temp(Box::new(list.clone())), fused))
+    }
+
+    /// `for c in v.combinations(k) { body }`, or `combinations_with_replacement`
+    /// or `permutations`, walked one pick at a time in a buffer `c` views,
+    /// with no Vec of every pick made: when `body` writes nothing `v` reads.
+    fn fuse_picks(
+        &mut self,
+        iterable: &Expression,
+        walk: &Walk,
+        body: &Block,
+    ) -> Option<Vec<Stmt>> {
+        let ExpressionKind::Call { function, .. } = &iterable.kind else {
+            return None;
+        };
+        let ExpressionKind::Get { name, .. } = &function.kind else {
+            return None;
+        };
+        let kind = [
+            "combinations",
+            "combinations_with_replacement",
+            "permutations",
+        ]
+        .iter()
+        .position(|n| n == name)?;
+        let Place::Temp(call) = &walk.seq else {
+            return None;
+        };
+        let ExprKind::Call(_, args) = &call.kind else {
+            return None;
+        };
+        let [list, k] = &args[..] else {
+            return None;
+        };
+        let TyKind::Slice(elem) = *self.cx.types.kind(list.ty) else {
+            return None;
+        };
+        let read = reads(&mut list.clone());
+        if read.is_empty() || block_effects(self.cx, &mut body.clone(), &read) {
+            return None;
+        }
+        let span = iterable.span;
+        let def = self.cx.items.lookup_type(ModuleId::PRELUDE, "ZeruPicks")?;
+        let picks_ty = self.cx.types.intern(TyKind::Adt(def, vec![elem]));
+        self.cx.note_adt(picks_ty, span);
+        let mut function = |name| {
+            let def = self.cx.prelude_def(name);
+            self.cx.instance(def, vec![elem], span)
+        };
+        let (new, next) = (function("__zeru_picks_new"), function("__zeru_picks_next"));
+        let list_local = self.declare("", list.ty, false, false, span);
+        let picks = self.declare("", picks_ty, true, false, span);
+        let seq = self.mk(ExprKind::Read(Place::Local(list_local)), list.ty, span);
+        let kind = self.mk(ExprKind::Int(kind as i128), Types::U8, span);
+        let start = self.mk(
+            ExprKind::Call(new, vec![seq.clone(), kind, k.clone()]),
+            picks_ty,
+            span,
+        );
+        let env = self.address(Place::Local(picks), picks_ty, true, span);
+        let cond = self.mk(ExprKind::Call(next, vec![env, seq]), Types::BOOL, span);
+        let pick = Place::Field(Box::new(Place::Local(picks)), 0);
+        let item = self.mk(
+            ExprKind::Read(pick),
+            self.locals[walk.var.0 as usize].ty,
+            span,
+        );
+        let mut stmts = vec![Stmt {
+            kind: StmtKind::Let(walk.var, item),
+            span,
+        }];
+        stmts.extend(body.stmts.iter().cloned());
+        let stmt = |kind| Stmt { kind, span };
+        Some(vec![
+            stmt(StmtKind::Let(list_local, list.clone())),
+            stmt(StmtKind::Let(picks, start)),
+            stmt(StmtKind::While {
+                cond,
+                body: Block { stmts },
+            }),
+        ])
     }
 
     /// Whether `function` is `zip`, which only a `for` walks, rather than a

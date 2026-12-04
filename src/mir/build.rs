@@ -377,6 +377,12 @@ impl<'a> Builder<'a> {
         let outer = replace(&mut self.span, stmt.span);
         let mark = self.temps.len();
         match &stmt.kind {
+            StmtKind::Let(local, value) if self.function.locals[local.0 as usize].view => {
+                let ExprKind::Read(place) = &value.kind else {
+                    unreachable!("a view is given a place")
+                };
+                self.views[local.0 as usize] = Some(self.as_place(place));
+            }
             StmtKind::Let(local, value) => {
                 let mir = self.declare(*local);
                 let mark = self.temps.len();

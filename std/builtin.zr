@@ -1559,6 +1559,130 @@ fn __zeru_vec_chunks<T>(v: &[T], n: usize) Vec<&[T]> {
     return parts;
 }
 
+// `v.combinations(k)`: every choice of `k` elements, each kept in the
+// order of `v`, in the order of their positions.
+fn __zeru_vec_combinations<T>(v: &[T], k: usize) Vec<Vec<T>> {
+    return __zeru_picks(v, 0, k);
+}
+
+// `v.combinations_with_replacement(k)`: as `combinations`, but each
+// element can be chosen more than once.
+fn __zeru_vec_combinations_with_replacement<T>(v: &[T], k: usize) Vec<Vec<T>> {
+    return __zeru_picks(v, 1, k);
+}
+
+// `v.permutations(k)`: every ordering of `k` different elements, in the
+// order of their positions.
+fn __zeru_vec_permutations<T>(v: &[T], k: usize) Vec<Vec<T>> {
+    return __zeru_picks(v, 2, k);
+}
+
+fn __zeru_picks<T>(v: &[T], kind: u8, k: usize) Vec<Vec<T>> {
+    var all: Vec<Vec<T>> = Vec.new();
+    var p = __zeru_picks_new(v, kind, k);
+    while __zeru_picks_next(&var p, v) {
+        all.push(p.pick.copy());
+    }
+    return all;
+}
+
+// The positions in `v` a `combinations` (kind 0),
+// `combinations_with_replacement` (1) or `permutations` (2) is at, and
+// the elements they pick. A `for` over one of those walks it with no Vec
+// of every pick made.
+struct ZeruPicks<T> {
+    pick: Vec<T>,
+    idx: Vec<usize>,
+    used: Vec<bool>,
+    kind: u8,
+    started: bool,
+}
+
+fn __zeru_picks_new<T>(v: &[T], kind: u8, k: usize) ZeruPicks<T> {
+    var p: ZeruPicks<T> = ZeruPicks {
+        pick: Vec.with_capacity(k),
+        idx: Vec.with_capacity(k),
+        used: Vec.new(),
+        kind: kind,
+        started: false,
+    };
+    for i in 0..k {
+        p.idx.push(if kind == 1 { 0 } else { i });
+    }
+    if kind == 2 {
+        p.used = Vec[false; v.len()];
+    }
+    return p;
+}
+
+// Moves `p` to its next pick and copies those elements of `v` into
+// `p.pick`; false once there are none left.
+fn __zeru_picks_next<T>(p: &var ZeruPicks<T>, v: &[T]) bool {
+    const n = v.len();
+    const k = p.idx.len();
+    if !p.started {
+        p.started = true;
+        if k > n && (p.kind != 1 || n == 0) {
+            return false;
+        }
+        if p.kind == 2 {
+            for i in 0..k {
+                p.used[i] = true;
+            }
+        }
+    } else if !__zeru_picks_advance(p, n) {
+        return false;
+    }
+    p.pick.clear();
+    for i in p.idx {
+        p.pick.push(v[i].copy());
+    }
+    return true;
+}
+
+// The next positions after `p.idx`: the last one that can still grow
+// grows, and the ones after it start over from there.
+fn __zeru_picks_advance<T>(p: &var ZeruPicks<T>, n: usize) bool {
+    const k = p.idx.len();
+    var i = k;
+    while i > 0 {
+        i -= 1;
+        if p.kind == 0 && p.idx[i] < n - k + i {
+            p.idx[i] += 1;
+            for j in i + 1..k {
+                p.idx[j] = p.idx[j - 1] + 1;
+            }
+            return true;
+        }
+        if p.kind == 1 && p.idx[i] < n - 1 {
+            p.idx[i] += 1;
+            for j in i + 1..k {
+                p.idx[j] = p.idx[i];
+            }
+            return true;
+        }
+        if p.kind == 2 {
+            p.used[p.idx[i]] = false;
+            for x in p.idx[i] + 1..n {
+                if !p.used[x] {
+                    p.idx[i] = x;
+                    p.used[x] = true;
+                    var free: usize = 0;
+                    for j in i + 1..k {
+                        while p.used[free] {
+                            free += 1;
+                        }
+                        p.idx[j] = free;
+                        p.used[free] = true;
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 // The bytes an element of `v` takes: a constant once optimized.
 fn __zeru_size<T>(v: &var [T]) usize {
     const first = v as *T;

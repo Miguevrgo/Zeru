@@ -83,6 +83,7 @@ The methods:
 | `chunks(n)` | views of the elements `n` at a time, without overlapping: `[1, 2, 3, 4, 5]` gives `[1, 2], [3, 4], [5]` |
 | `windows(n)` | views of every run of `n` elements, overlapping: `[1, 2, 3, 4]` gives `[1, 2], [2, 3], [3, 4]` |
 | `contains(x)`, `sum()`, `product()`, `min()`, `max()` | look at the values |
+| `combinations(k)`, `combinations_with_replacement(k)`, `permutations(k)` | every pick of `k` elements, each a Vec |
 | `map(f)`, `filter(keep)`, `any(f)`, `all(f)` | run a [closure](closures.md#vec-methods) on each element |
 | `join(sep)` | for a `Vec<str>`, a `String` of the parts with `sep` between each two |
 | `clear()`, `reserve(n)`, `shrink_to_fit()` | manage the memory |
@@ -95,6 +96,23 @@ println("{} {} {}", v[0], v[1], v[2]); // 3 5 8
 println("{} {}", v.contains(8), v.sum()); // true 16
 println("{}", v.max().unwrap()); // 8
 println("{}", v.get(10).is_none()); // true
+```
+
+`combinations` picks `k` elements, each at most once, kept in the order of
+the list; `combinations_with_replacement` may pick one more than once;
+`permutations` gives every order of `k` different elements. In
+`for c in v.combinations(k)`, when the loop does not change `v`, no Vec of
+every pick is made: `c` is one buffer rewritten each turn, and `c.copy()`
+keeps it:
+
+```zeru
+const v: Vec<str> = Vec["A", "B", "C"];
+println("{}", v.combinations(2)); // [["A", "B"], ["A", "C"], ["B", "C"]]
+println("{}", v.combinations_with_replacement(2).len()); // 6
+for p in v.permutations(3) {
+    print("{}{}{} ", p[0], p[1], p[2]); // ABC ACB BAC BCA CAB CBA
+}
+println("");
 ```
 
 `extend` takes a slice, so it adds from a Vec, an array or part of
@@ -137,7 +155,9 @@ println("{} {} {}", middle.len(), middle[0], tail[1]); // 2 20 40
 ```
 
 A slice has the `Vec` methods that only read: `len`, `is_empty`, `contains`, `sum`,
-`product`, `min`, `max`, `windows`, `chunks`, `map`, `filter`, `any`, `all` and `join`:
+`product`, `min`, `max`, `windows`, `chunks`, `combinations`,
+`combinations_with_replacement`, `permutations`, `map`, `filter`, `any`,
+`all` and `join`:
 
 ```zeru
 const v: Vec<i32> = Vec[9, 4, 7, 1];

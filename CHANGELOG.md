@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Std
+- `combinations(k)`, `combinations_with_replacement(k)` and `permutations(k)` on Vecs, arrays and slices.
+
 ## 0.5.1 (2026-12-04)
 
 ### Language

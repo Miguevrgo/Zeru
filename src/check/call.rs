@@ -51,8 +51,21 @@ const VEC_STD_METHODS: &[&str] = &["dedup", "extend"];
 /// The prelude's methods that only read the elements: slices have them, and
 /// a Vec reaches them through a slice of all of it.
 const SLICE_METHODS: &[&str] = &[
-    "contains", "sum", "product", "min", "max", "windows", "chunks", "map", "filter", "any", "all",
+    "contains",
+    "sum",
+    "product",
+    "min",
+    "max",
+    "windows",
+    "chunks",
+    "map",
+    "filter",
+    "any",
+    "all",
     "join",
+    "combinations",
+    "combinations_with_replacement",
+    "permutations",
 ];
 
 /// The prelude's methods that move the elements around: a `&var [T]` has
