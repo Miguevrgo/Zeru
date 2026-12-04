@@ -99,4 +99,23 @@ pub struct HashSet<K: Hash> {
     pub fn is_empty(self) bool {
         return self.members.is_empty();
     }
+
+    // Returns a copy of every member, in the order `for` walks them.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashset::{HashSet};
+    //
+    // var seen: HashSet<i32> = HashSet.new();
+    // for n in [7, 3, 7, 1] {
+    //     var _ = seen.insert(n);
+    // }
+    // var sorted = seen.entries();
+    // sorted.sort();
+    // println("{}", sorted); // [1, 3, 7]
+    // ```
+    pub fn entries(self) Vec<K> {
+        return self.members.pairs.map(fn(pair) pair.0.copy());
+    }
 }

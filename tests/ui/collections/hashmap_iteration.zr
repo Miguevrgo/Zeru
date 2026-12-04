@@ -32,5 +32,5 @@ fn main() {
     for n in seen {
         print("{} ", n);
     }
-    println("");
+    println("{}", seen.entries());
 }

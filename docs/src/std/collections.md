@@ -95,7 +95,7 @@ println(""); // 4x3 2x1
 ```
 
 `entries()` copies the pairs into a Vec, to sort them or reach them by
-index:
+index; on a set it copies the members:
 
 ```zeru
 import std.collections.hashmap::{HashMap};

@@ -4,6 +4,7 @@
 
 ### Std
 - `combinations(k)`, `combinations_with_replacement(k)` and `permutations(k)` on Vecs, arrays and slices.
+- HashSet `entries()` copies the members into a Vec.
 
 ## 0.5.1 (2026-12-04)
 

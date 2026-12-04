@@ -24,4 +24,4 @@ Warning: The value this call returns is never used
 4x3 2x2 7x1
 [(4, 30), (2, 20), (7, 10)]
 7x10 2x20
-3 1 2
+3 1 2 [3, 1, 2]
