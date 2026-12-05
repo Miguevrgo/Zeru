@@ -44,10 +44,12 @@ struct Saved {
     raw: bool,
 }
 
+fn __zeru_term() *Saved {
+    return 0 as *Saved;
+}
+
 fn saved() &var Saved {
-    var at: i64 = 0;
-    asm ("leaq __zeru_term(%rip), $0" : "=r" (at));
-    return &var *(at as *Saved);
+    return &var *__zeru_term();
 }
 
 // Switches the terminal to raw mode: each key reaches the program as it is
@@ -157,7 +159,7 @@ pub enum Key {
 // The next byte typed within `ms` milliseconds, or for ever when `ms` is
 // negative, as poll takes it.
 fn byte(ms: i64) u8? {
-    var wanted: Array<i32, 2> = [0, 1];
+    var wanted = PollFd { fd: 0, events: POLLIN, revents: 0 };
     if syscall3(SYS_POLL, &var wanted as i64, 1, ms) <= 0 {
         return None;
     }

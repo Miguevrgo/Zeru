@@ -33,13 +33,13 @@ fn main() {
     var big = if x > 1 { true } else { false };
     println("{} {} {}", low, abs, big);
     v.pop();
-    println("{}", countdown(forever(x)));
     return;
     println("never");
 }
 
 fn _stop(v: Vec<i32>) i32 {
     var _ = v.get(0);
+    println("{}", countdown(forever(v[0])));
     exit(1);
     println("never");
 }

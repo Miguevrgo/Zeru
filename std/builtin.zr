@@ -1,11 +1,5 @@
 // Zeru Standard Library - prelude, part of every program
-// Linux x86_64 syscall wrappers, the output streams and the allocator.
-//
-// x86_64 Linux syscall convention:
-// - rax: syscall number
-// - rdi, rsi, rdx, r10, r8, r9: arguments 1-6
-// - rax: return value
-// - rcx, r11: clobbered by syscall
+// Syscall wrappers, the output streams and the allocator.
 //
 // print(), println(), eprint(), eprintln() are compiler built-ins
 // that use implicit OutStream buffers (4KB each for stdout/stderr).
@@ -20,6 +14,15 @@ const SYS_MUNMAP: i64 = 11;
 const SYS_EXIT: i64 = 60;
 const SYS_FCNTL: i64 = 72;
 const SYS_POLL: i64 = 7;
+
+const POLLIN: i16 = 1;
+const POLLOUT: i16 = 4;
+
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
 
 const O_CLOEXEC: i64 = 524288;
 
@@ -55,6 +58,26 @@ fn new_fd(r: i64) i64! {
     const moved = syscall3(SYS_FCNTL, fd, F_DUPFD_CLOEXEC, 3);
     syscall1(SYS_CLOSE, fd);
     return sys_result(moved);
+}
+
+// Longest path Linux takes, its closing NUL included.
+const PATH_MAX: usize = 4096;
+
+// `path` and a closing NUL in `buf`, as a syscall takes it; `buf` as an
+// address, or the error code: 36 (ENAMETOOLONG) when it does not fit, 22
+// (EINVAL) when it holds a NUL, which would end it early.
+fn c_path(path: str, buf: *u8) i64! {
+    if path.len() >= PATH_MAX {
+        return Err(36);
+    }
+    for byte in path {
+        if byte == 0 {
+            return Err(EINVAL);
+        }
+    }
+    __zeru_copy_bytes(buf, path as *u8, path.len());
+    *(buf + path.len()) = 0;
+    return buf as i64;
 }
 
 // No file or directory by that name.
@@ -184,13 +207,12 @@ struct OutStream {
         self.write_uint(value as u64);
     }
 
-    // The shortest digits that read back as `value`, in plain notation with
-    // at least one decimal: 0.1, 3.0, 0.0000001. `single` prints an f32 at
-    // its own precision.
-    fn write_float(var self, value: f64, single: bool) {
+    // Write NaN, "-" and inf if `value` is not finite, or its absolute value
+    // after writing any "-".
+    fn finite_abs(var self, value: f64) f64? {
         if value != value {
             self.write_text("NaN");
-            return;
+            return None;
         }
         var rest = value;
         if rest < 0 || 1 / rest < 0 {
@@ -199,8 +221,20 @@ struct OutStream {
         }
         if rest > 1.7976931348623157e308 {
             self.write_text("inf");
+            return None;
+        }
+        return rest;
+    }
+
+    // The shortest digits that read back as `value`, in plain notation with
+    // at least one decimal: 0.1, 3.0, 0.0000001. `single` prints an f32 at
+    // its own precision.
+    fn write_float(var self, value: f64, single: bool) {
+        const abs = self.finite_abs(value);
+        if abs.is_none() {
             return;
         }
+        const rest = abs.unwrap();
         if rest == 0 {
             self.write_text("0.0");
             return;
@@ -306,19 +340,11 @@ struct OutStream {
     // nearest to its exact value, and on a tie the one ending in an even
     // digit.
     fn write_fixed(var self, value: f64, precision: usize) {
-        if value != value {
-            self.write_text("NaN");
+        const abs = self.finite_abs(value);
+        if abs.is_none() {
             return;
         }
-        var rest = value;
-        if rest < 0 || 1 / rest < 0 {
-            self.write_text("-");
-            rest = -rest;
-        }
-        if rest > 1.7976931348623157e308 {
-            self.write_text("inf");
-            return;
-        }
+        const rest = abs.unwrap();
         const hidden: u64 = 1 << 52;
         const bits = *((&rest) as *u64);
         var mantissa = bits & (hidden - 1);
@@ -876,11 +902,13 @@ fn __zeru_c_text(text: *u8) str {
     return *((&parts) as *str);
 }
 
+fn __zeru_stack() *i64 {
+    return 0 as *i64;
+}
+
 // The test `zeru test` runs: the number its first argument holds.
 fn __zeru_test_index() i64 {
-    var stack: i64 = 0;
-    asm ("movq __zeru_stack(%rip), $0" : "=r" (stack));
-    return __zeru_str_parse_int<i64>(__zeru_c_text(*((stack as *i64) + 2) as *u8)).unwrap();
+    return __zeru_str_parse_int<i64>(__zeru_c_text(*(__zeru_stack() + 2) as *u8)).unwrap();
 }
 
 // `s.split(sep)`: the parts of `s` between each `sep`; an empty `sep` gives

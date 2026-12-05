@@ -1,4 +1,4 @@
-// Zeru Standard Library - Networking (Linux x86_64)
+// Zeru Standard Library - Networking
 //
 // Addresses are text: "127.0.0.1:8080", "[::1]:8080", or a path for Unix
 // sockets. Port 0 lets the system pick a free one, which `local_addr` tells.
@@ -37,8 +37,6 @@ const MSG_NOSIGNAL: i64 = 16384;
 const F_GETFL: i64 = 3;
 const F_SETFL: i64 = 4;
 const O_NONBLOCK: i64 = 2048;
-const POLLIN: i64 = 1;
-const POLLOUT: i64 = 4;
 const EAGAIN: i64 = 11;
 const EINPROGRESS: i64 = 115;
 const ENAMETOOLONG: i32 = 36;
@@ -286,7 +284,7 @@ fn dial(addr: &Raw, ms: u64?) i64! {
     }
     var r = syscall3(SYS_CONNECT, fd, (&addr.bytes[0]) as i64, addr.len as i64);
     if r == -EINPROGRESS {
-        var entry: i64 = fd | (POLLOUT << 32);
+        var entry = PollFd { fd: fd as i32, events: POLLOUT, revents: 0 };
         r = poll((&var entry) as i64, 1, ms);
         if r == 0 {
             r = -(ETIMEDOUT as i64);
@@ -428,9 +426,9 @@ pub struct Handle {
 // println("{} {}", ready.len(), ready[0]); // 1 1
 // ```
 pub fn wait(handles: &[Handle], ms: u64?) Vec<usize>! {
-    var entries: Vec<i64> = Vec.new();
+    var entries: Vec<PollFd> = Vec.new();
     for handle in handles {
-        entries.push(handle.fd | (POLLIN << 32));
+        entries.push(PollFd { fd: handle.fd as i32, events: POLLIN, revents: 0 });
     }
     var first: i64 = 0;
     if !entries.is_empty() {
@@ -439,7 +437,7 @@ pub fn wait(handles: &[Handle], ms: u64?) Vec<usize>! {
     sys_result(poll(first, entries.len(), ms))!;
     var ready: Vec<usize> = Vec.new();
     for i in 0..entries.len() {
-        if (entries[i] >> 48) != 0 {
+        if entries[i].revents != 0 {
             ready.push(i);
         }
     }

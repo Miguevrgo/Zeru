@@ -322,6 +322,9 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
     }
 
     fn define(&mut self, id: FnId) {
+        if self.runtime_fn(id) {
+            return;
+        }
         let body = &self.bodies[id.0 as usize];
         let value = self.functions[id.0 as usize];
         self.current = Some(value);

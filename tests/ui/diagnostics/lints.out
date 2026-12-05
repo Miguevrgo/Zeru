@@ -1,0 +1,190 @@
+status: exit 0
+-- warnings
+Warning: Constant 'UNUSED' is never used
+   ╭─[ tests/ui/diagnostics/lints.zr:1:7 ]
+   │
+ 1 │ const UNUSED: i32 = 1;
+   │       ───┬──
+   │          ╰──── Constant 'UNUSED' is never used
+   │
+   │ Help: remove it, or name it '_UNUSED' to keep it unused
+   │           const _UNUSED: i32 = 1;
+───╯
+Warning: Function 'unused' is never used
+   ╭─[ tests/ui/diagnostics/lints.zr:4:4 ]
+   │
+ 4 │ fn unused() {}
+   │    ───┬──
+   │       ╰──── Function 'unused' is never used
+   │
+   │ Help: remove it, or name it '_unused' to keep it unused
+   │           fn _unused() {}
+───╯
+Warning: 'forever' calls itself on every path, so it never returns
+   ╭─[ tests/ui/diagnostics/lints.zr:8:1 ]
+   │
+ 8 │ fn forever(n: i32) i32 {
+   │ ───────────┬──────────
+   │            ╰──────────── 'forever' calls itself on every path, so it never returns
+───╯
+Warning: This var never changes; declare it with const
+    ╭─[ tests/ui/diagnostics/lints.zr:20:5 ]
+    │
+ 20 │     var idle = 1;
+    │     ─┬─
+    │      ╰─── This var never changes; declare it with const
+    │
+    │ Help: write const, so that a var marks what does change
+    │           const idle = 1;
+────╯
+Warning: Variable 'idle' is never read
+    ╭─[ tests/ui/diagnostics/lints.zr:20:9 ]
+    │
+ 20 │     var idle = 1;
+    │         ──┬─
+    │           ╰─── Variable 'idle' is never read
+    │
+    │ Help: remove it, or name it '_idle' to keep it unread
+    │           var _idle = 1;
+────╯
+Warning: This var never changes; declare it with const
+    ╭─[ tests/ui/diagnostics/lints.zr:23:5 ]
+    │
+ 23 │     var u: u32 = 4;
+    │     ─┬─
+    │      ╰─── This var never changes; declare it with const
+    │
+    │ Help: write const, so that a var marks what does change
+    │           const u: u32 = 4;
+────╯
+Warning: This assigns a value to where it already is
+    ╭─[ tests/ui/diagnostics/lints.zr:25:5 ]
+    │
+ 25 │     x = x;
+    │     ──┬──
+    │       ╰──── This assigns a value to where it already is
+────╯
+Warning: This comparison is always true
+    ╭─[ tests/ui/diagnostics/lints.zr:26:12 ]
+    │
+ 26 │     assert(x == x);
+    │            ───┬──
+    │               ╰──── This comparison is always true
+────╯
+Warning: This comparison is always true
+    ╭─[ tests/ui/diagnostics/lints.zr:27:12 ]
+    │
+ 27 │     assert(u >= 0);
+    │            ───┬──
+    │               ╰──── This comparison is always true
+────╯
+Warning: Write .is_empty() to ask whether a Vec is empty
+    ╭─[ tests/ui/diagnostics/lints.zr:28:12 ]
+    │
+ 28 │     assert(v.len() > 0);
+    │            ─────┬─────
+    │                 ╰─────── Write .is_empty() to ask whether a Vec is empty
+    │
+    │ Help: ask it directly
+    │           assert(!v.is_empty());
+────╯
+Warning: This var never changes; declare it with const
+    ╭─[ tests/ui/diagnostics/lints.zr:29:5 ]
+    │
+ 29 │     var flag = x > 0;
+    │     ─┬─
+    │      ╰─── This var never changes; declare it with const
+    │
+    │ Help: write const, so that a var marks what does change
+    │           const flag = x > 0;
+────╯
+Warning: A bool compared with true or false is itself or its opposite
+    ╭─[ tests/ui/diagnostics/lints.zr:30:12 ]
+    │
+ 30 │     assert(flag == true);
+    │            ──────┬─────
+    │                  ╰─────── A bool compared with true or false is itself or its opposite
+    │
+    │ Help: drop the comparison
+    │           assert(flag);
+────╯
+Warning: This var never changes; declare it with const
+    ╭─[ tests/ui/diagnostics/lints.zr:31:5 ]
+    │
+ 31 │     var low = if x < 4 { x } else { 4 };
+    │     ─┬─
+    │      ╰─── This var never changes; declare it with const
+    │
+    │ Help: write const, so that a var marks what does change
+    │           const low = if x < 4 { x } else { 4 };
+────╯
+Warning: This if picks the smaller value; write min(a, b) from std.math
+    ╭─[ tests/ui/diagnostics/lints.zr:31:18 ]
+    │
+ 31 │     var low = if x < 4 { x } else { 4 };
+    │                  ──────────┬─────────
+    │                            ╰─────────── This if picks the smaller value; write min(a, b) from std.math
+────╯
+Warning: This var never changes; declare it with const
+    ╭─[ tests/ui/diagnostics/lints.zr:32:5 ]
+    │
+ 32 │     var abs = if x < 0 { -x } else { x };
+    │     ─┬─
+    │      ╰─── This var never changes; declare it with const
+    │
+    │ Help: write const, so that a var marks what does change
+    │           const abs = if x < 0 { -x } else { x };
+────╯
+Warning: This if gives the absolute value; write abs(x) from std.math
+    ╭─[ tests/ui/diagnostics/lints.zr:32:18 ]
+    │
+ 32 │     var abs = if x < 0 { -x } else { x };
+    │                  ──────────┬──────────
+    │                            ╰──────────── This if gives the absolute value; write abs(x) from std.math
+────╯
+Warning: This var never changes; declare it with const
+    ╭─[ tests/ui/diagnostics/lints.zr:33:5 ]
+    │
+ 33 │     var big = if x > 1 { true } else { false };
+    │     ─┬─
+    │      ╰─── This var never changes; declare it with const
+    │
+    │ Help: write const, so that a var marks what does change
+    │           const big = if x > 1 { true } else { false };
+────╯
+Warning: This if gives its condition
+    ╭─[ tests/ui/diagnostics/lints.zr:33:15 ]
+    │
+ 33 │     var big = if x > 1 { true } else { false };
+    │               ────────────────┬───────────────
+    │                               ╰───────────────── This if gives its condition
+    │
+    │ Help: write the condition alone
+    │           var big = (x > 1);
+────╯
+Warning: The value this call returns is never used
+    ╭─[ tests/ui/diagnostics/lints.zr:35:5 ]
+    │
+ 35 │     v.pop();
+    │     ───┬───
+    │        ╰───── The value this call returns is never used
+    │
+    │ Help: use it, or drop it on purpose
+    │           var _ = v.pop();
+────╯
+Warning: This code is never reached
+    ╭─[ tests/ui/diagnostics/lints.zr:37:5 ]
+    │
+ 37 │     println("never");
+    │     ────────┬────────
+    │             ╰────────── This code is never reached
+────╯
+Warning: This code is never reached
+    ╭─[ tests/ui/diagnostics/lints.zr:44:5 ]
+    │
+ 44 │     println("never");
+    │     ────────┬────────
+    │             ╰────────── This code is never reached
+────╯
+-- stdout
+3 3 true

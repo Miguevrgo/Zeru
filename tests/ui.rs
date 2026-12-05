@@ -418,47 +418,6 @@ fn check_reports_json() {
 }
 
 #[test]
-fn check_warns_without_failing() {
-    let output = Command::new(env!("CARGO_BIN_EXE_zeru"))
-        .args(["check", "--json"])
-        .arg(root().join("tests/cli/warnings/lints.zr"))
-        .env("ZERU_STD_PATH", root().join("std"))
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(output.status.success(), "{stdout}");
-    let lines: Vec<&str> = stdout
-        .lines()
-        .map(|line| {
-            assert!(line.contains("\"severity\":\"warning\""), "{line}");
-            let at = line.find("\"line\":").unwrap() + 7;
-            &line[at..at + line[at..].find(',').unwrap()]
-        })
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            "1", "4", "8", "20", "20", "23", "25", "26", "27", "28", "29", "30", "31", "31", "32",
-            "32", "33", "33", "35", "38", "44"
-        ],
-        "{stdout}"
-    );
-    let fixed: Vec<&str> = stdout
-        .lines()
-        .zip(&lines)
-        .filter(|(line, _)| !line.ends_with("\"fix\":null}"))
-        .map(|(_, at)| *at)
-        .collect();
-    assert_eq!(
-        fixed,
-        [
-            "1", "4", "20", "20", "23", "28", "29", "30", "31", "32", "33", "33", "35"
-        ],
-        "{stdout}"
-    );
-}
-
-#[test]
 fn test_runs_each_test_alone() {
     for mode in MODES {
         let scratch = std::env::temp_dir().join(format!("zeru-test-{}", std::process::id()));

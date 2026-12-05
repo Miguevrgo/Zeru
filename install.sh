@@ -26,7 +26,7 @@ echo -e "  ${BOLD}Zeru Installer${RESET}"
 echo ""
 
 info "Setting up ${ZERU_HOME}..."
-mkdir -p "${ZERU_BIN}" "${ZERU_STD}"
+mkdir -p "${ZERU_BIN}"
 ok "Directories ready"
 
 if [ "${1:-}" = "--nightly" ]; then
@@ -54,7 +54,8 @@ if ! curl -fsSL --progress-bar "${BASE_URL}/zeru-linux-generic.tar.zst${FRESH}" 
 fi
 mv "${UNPACKED}/bin/zeru" "${ZERU_BIN}/zeru"
 ok "Binary installed to ${ZERU_BIN}/zeru"
-cp -r "${UNPACKED}/std/." "${ZERU_STD}/"
+rm -rf "${ZERU_STD}"
+cp -r "${UNPACKED}/std" "${ZERU_STD}"
 ok "Std library installed to ${ZERU_STD}"
 
 echo ""

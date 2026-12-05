@@ -1,4 +1,4 @@
-// Zeru Standard Library - File System (Linux x86_64)
+// Zeru Standard Library - File System
 
 const SYS_OPEN: i64 = 2;
 const SYS_STAT: i64 = 4;
@@ -36,31 +36,11 @@ const AT_SYMLINK_NOFOLLOW: i64 = 256;
 const UTIME_OMIT: i64 = 1073741822;
 const ENOSYS: i64 = 38;
 
-// Longest path Linux takes, its closing NUL included.
-const PATH_MAX: usize = 4096;
-
 // Bytes a `File` asks the kernel for at a time when reading lines.
 const CHUNK: usize = 4096;
 
 // Room for the entries of a directory that one getdents64 call fills.
 const DIR_BATCH: usize = 65536;
-
-// `path` and a closing NUL in `buf`, as a syscall takes it; `buf` as an
-// address, or the error code: 36 (ENAMETOOLONG) when it does not fit, 22
-// (EINVAL) when it holds a NUL, which would end it early.
-fn c_path(path: str, buf: *u8) i64! {
-    if path.len() >= PATH_MAX {
-        return Err(36);
-    }
-    for byte in path {
-        if byte == 0 {
-            return Err(EINVAL);
-        }
-    }
-    __zeru_copy_bytes(buf, path as *u8, path.len());
-    *(buf + path.len()) = 0;
-    return buf as i64;
-}
 
 // A syscall that takes one path and returns 0 on success.
 fn on_path(nr: i64, path: str, arg: i64) ! {

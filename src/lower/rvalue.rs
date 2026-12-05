@@ -158,7 +158,6 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         self.store_field(dst, Types::STR, 1, len);
     }
 
-    /// Store `value` of type `ty` at `dest`.
     pub(super) fn store(&mut self, dest: &Place, value: Val<'ctx>, ty: Ty) {
         if let Some(local) = dest.as_local()
             && let Slot::Ssa(slot) = &mut self.locals[local.0 as usize]

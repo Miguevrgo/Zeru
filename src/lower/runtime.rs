@@ -612,6 +612,53 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         self.store_vec(vec, ty, resized, current, current);
     }
 
+    fn stack_global(&self) -> PointerValue<'ctx> {
+        self.module
+            .get_global("__zeru_stack")
+            .unwrap_or_else(|| {
+                self.module
+                    .add_global(self.context.i64_type(), None, "__zeru_stack")
+            })
+            .as_pointer_value()
+    }
+
+    /// Emit a std stub returning a runtime variable: `__zeru_stack` from
+    /// start.s, or a zeroed internal global sized from its return type.
+    pub(super) fn runtime_fn(&mut self, id: FnId) -> bool {
+        let body = &self.bodies[id.0 as usize];
+        let name = match body.symbol.as_str() {
+            "__zeru_stack" => "__zeru_stack",
+            "os::__zeru_env" => "__zeru_env",
+            "os::__zeru_stdin" => "__zeru_stdin",
+            "term::__zeru_term" => "__zeru_term",
+            _ => return false,
+        };
+        let function = self.functions[id.0 as usize];
+        let ret = body.locals[0].ty;
+        let TyKind::Ptr(pointee) = *self.types().kind(ret) else {
+            unreachable!("runtime variable returns a pointer");
+        };
+        let entry = self.context.append_basic_block(function, "entry");
+        self.builder.position_at_end(entry);
+        let value: BasicValueEnum = match name {
+            "__zeru_stack" => {
+                let llvm = self.llvm_ty(ret);
+                self.builder
+                    .build_load(llvm, self.stack_global(), "")
+                    .unwrap()
+            }
+            _ => {
+                let llvm = self.llvm_ty(pointee);
+                let global = self.module.add_global(llvm, None, name);
+                global.set_initializer(&llvm.const_zero());
+                global.set_linkage(Linkage::Internal);
+                global.as_pointer_value().into()
+            }
+        };
+        self.builder.build_return(Some(&value)).unwrap();
+        true
+    }
+
     /// The stdout and stderr `OutStream` globals, empty with their fd set,
     /// and the program's `Heap`, empty.
     pub(super) fn init_globals(&mut self) {
@@ -714,7 +761,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             ),
             Some(Linkage::Internal),
         );
-        let top = self.module.add_global(i64_type, None, "__zeru_stack");
+        let top = self.stack_global();
         self.in_helper(function, |this| {
             let b = &this.builder;
             let field = |base: BasicValueEnum<'ctx>, offset: u64| {
@@ -731,7 +778,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             };
             let address = field(function.get_nth_param(1).unwrap(), 16);
             let sp = field(function.get_nth_param(2).unwrap(), 160);
-            let top = b.build_load(i64_type, top.as_pointer_value(), "").unwrap();
+            let top = b.build_load(i64_type, top, "").unwrap();
             let low = b
                 .build_int_sub(sp, i64_type.const_int(64 * 1024, false), "")
                 .unwrap();

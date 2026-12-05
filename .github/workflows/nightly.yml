@@ -29,12 +29,17 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Replace the nightly release
+      - name: Update the nightly release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          gh release delete nightly --cleanup-tag --yes || true
-          gh release create nightly dist/* --prerelease --target "$SHA" \
-            --title "Nightly" --notes "Built from $SHA, the latest main commit that passed CI."
+          notes="Built from $SHA, the latest main commit that passed CI."
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly dist/* --clobber
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$SHA" -F force=true >/dev/null
+            gh release edit nightly --title "Nightly" --notes "$notes"
+          else
+            gh release create nightly dist/* --prerelease --target "$SHA" --title "Nightly" --notes "$notes"
+          fi
