@@ -1,21 +1,5 @@
 // Zeru Standard Library - VecDeque (double-ended queue)
 
-// Move the bottom half of `from`, at least one value, to the empty `to`,
-// reversed so `from`'s bottom value ends on top; so either end pops in
-// amortized O(1).
-fn shift<T>(from: &var Vec<T>, to: &var Vec<T>) {
-    var kept: Vec<T> = Vec.new();
-    while kept.len() + 1 < from.len() {
-        kept.push(from.pop().unwrap());
-    }
-    while !from.is_empty() {
-        to.push(from.pop().unwrap());
-    }
-    while !kept.is_empty() {
-        from.push(kept.pop().unwrap());
-    }
-}
-
 // A queue that adds and takes values at both ends, growing on the heap.
 //
 // `push_back` and `pop_front` make it a first in, first out queue;
@@ -36,27 +20,39 @@ fn shift<T>(from: &var Vec<T>, to: &var Vec<T>) {
 // println("{}", queue.len()); // 1
 // ```
 //
-// It is two stacks back to back: `front` holds the first values in
-// reverse and `back` the rest in order.
+// It is a ring buffer in `buf` whose capacity is a power of two; `head` is the
+// front slot and `count` is how many slots are held.
 pub struct VecDeque<T> {
-    front: Vec<T>,
-    back: Vec<T>,
+    buf: Vec<T>,
+    head: usize,
+    count: usize,
 
     // Returns an empty queue.
     //
     // It allocates nothing until the first push.
     pub fn new() VecDeque<T> {
-        return VecDeque { front: Vec.new(), back: Vec.new() };
+        return VecDeque { buf: Vec.new(), head: 0, count: 0 };
     }
 
     // Adds `val` at the back.
     pub fn push_back(var self, val: T) {
-        self.back.push(val);
+        if self.count == self.buf.capacity() {
+            self.grow();
+        }
+        const mask = self.buf.capacity() - 1;
+        __zeru_slot_put(&var self.buf, (self.head + self.count) & mask, val);
+        self.count += 1;
     }
 
     // Adds `val` at the front.
     pub fn push_front(var self, val: T) {
-        self.front.push(val);
+        if self.count == self.buf.capacity() {
+            self.grow();
+        }
+        const mask = self.buf.capacity() - 1;
+        self.head = (self.head -% 1) & mask;
+        __zeru_slot_put(&var self.buf, self.head, val);
+        self.count += 1;
     }
 
     // Removes the front value and returns it, or None when the queue is empty.
@@ -74,10 +70,14 @@ pub struct VecDeque<T> {
     // println("{}", jobs.pop_front().is_none()); // true
     // ```
     pub fn pop_front(var self) T? {
-        if self.front.is_empty() {
-            shift(&var self.back, &var self.front);
+        if self.count == 0 {
+            return None;
         }
-        return self.front.pop();
+        const mask = self.buf.capacity() - 1;
+        const val = __zeru_slot_take(&var self.buf, self.head);
+        self.head = (self.head + 1) & mask;
+        self.count -= 1;
+        return val;
     }
 
     // Removes the back value and returns it, or None when the queue is empty.
@@ -93,10 +93,12 @@ pub struct VecDeque<T> {
     // println("{}", undo.pop_back().unwrap()); // 2
     // ```
     pub fn pop_back(var self) T? {
-        if self.back.is_empty() {
-            shift(&var self.front, &var self.back);
+        if self.count == 0 {
+            return None;
         }
-        return self.back.pop();
+        self.count -= 1;
+        const mask = self.buf.capacity() - 1;
+        return __zeru_slot_take(&var self.buf, (self.head + self.count) & mask);
     }
 
     // Returns a reference to the front value, or None when the queue is empty.
@@ -121,10 +123,10 @@ pub struct VecDeque<T> {
     //
     // The value stays in the queue.
     pub fn back(self) (&T)? {
-        if self.is_empty() {
+        if self.count == 0 {
             return None;
         }
-        return self.at(self.len() - 1);
+        return self.at(self.count - 1);
     }
 
     // Returns a reference to the value `index` places from the front, or None
@@ -141,28 +143,75 @@ pub struct VecDeque<T> {
     // println("{} {}", *q.at(1).unwrap(), q.at(2).is_none()); // 2 true
     // ```
     pub fn at(self, index: usize) (&T)? {
-        if index < self.front.len() {
-            return &self.front[self.front.len() - 1 - index];
+        if index >= self.count {
+            return None;
         }
-        if index - self.front.len() < self.back.len() {
-            return &self.back[index - self.front.len()];
-        }
-        return None;
+        const mask = self.buf.capacity() - 1;
+        return __zeru_slot_ref(&self.buf, (self.head + index) & mask);
     }
 
     // Returns how many values the queue holds.
     pub fn len(self) usize {
-        return self.front.len() + self.back.len();
+        return self.count;
     }
 
     // Returns whether the queue holds no values.
     pub fn is_empty(self) bool {
-        return self.len() == 0;
+        return self.count == 0;
     }
 
     // Removes every value.
     pub fn clear(var self) {
-        self.front.clear();
-        self.back.clear();
+        if __zeru_needs_drop(&self.buf) && self.count > 0 {
+            const mask = self.buf.capacity() - 1;
+            for i in 0..self.count {
+                var _ = __zeru_slot_take(&var self.buf, (self.head + i) & mask);
+            }
+        }
+        self.head = 0;
+        self.count = 0;
+    }
+
+    fn grow(var self) {
+        const old_cap = self.buf.capacity();
+        var new_cap: usize = 8;
+        if old_cap > 0 {
+            new_cap = old_cap * 2;
+        }
+        var grown: Vec<T> = Vec.with_capacity(new_cap);
+        if self.count > 0 {
+            const mask = old_cap - 1;
+            for i in 0..self.count {
+                __zeru_slot_put(
+                    &var grown,
+                    i,
+                    __zeru_slot_take(&var self.buf, (self.head + i) & mask),
+                );
+            }
+        }
+        self.buf = grown;
+        self.head = 0;
+    }
+
+    fn drop(var self) {
+        self.clear();
+    }
+
+    fn __copy(self, dst: *VecDeque<T>) {
+        var out: VecDeque<T> = VecDeque.new();
+        if self.count > 0 {
+            const cap = self.buf.capacity();
+            out.buf = Vec.with_capacity(cap);
+            const mask = cap - 1;
+            for i in 0..self.count {
+                __zeru_slot_put(
+                    &var out.buf,
+                    i,
+                    __zeru_slot_ref(&self.buf, (self.head + i) & mask).copy(),
+                );
+            }
+            out.count = self.count;
+        }
+        *dst = out;
     }
 }

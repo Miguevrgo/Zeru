@@ -312,6 +312,8 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
                 }
             }
             Rvalue::VecRemove(vec, at) => self.vec_remove(vec, at),
+            Rvalue::SlotTake(vec, at) => self.slot_take(vec, at),
+            Rvalue::SlotRef(vec, at) => self.slot_ref(vec, at),
         };
         self.store(dest, value, ty);
     }

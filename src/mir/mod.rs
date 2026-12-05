@@ -74,6 +74,7 @@ pub enum StatementKind {
     VecReserve(Place, Operand),
     VecExtend(Place, Operand),
     VecShrinkToFit(Place),
+    SlotPut(Place, Operand, Operand),
     CopyBytes(Operand, Operand, Operand),
     /// A vector written to the start of a slice that writes.
     SimdStore(Operand, Operand),
@@ -201,6 +202,8 @@ pub enum Rvalue {
     VecRemove(Place, Operand),
     VecPop(Place),
     VecGet(Place, Operand),
+    SlotTake(Place, Operand),
+    SlotRef(Place, Operand),
     /// The value at a place about to get a new one, which owns it from now
     /// on: what pointed into the memory it owns no longer may.
     Take(Place),
@@ -257,7 +260,9 @@ impl StatementKind {
             StatementKind::VecPush(_, item)
             | StatementKind::VecReserve(_, item)
             | StatementKind::VecExtend(_, item) => vec![item],
-            StatementKind::VecInsert(_, at, item) => vec![at, item],
+            StatementKind::VecInsert(_, at, item) | StatementKind::SlotPut(_, at, item) => {
+                vec![at, item]
+            }
             StatementKind::CopyBytes(to, from, count) => vec![to, from, count],
             StatementKind::SimdStore(to, value) => vec![to, value],
             StatementKind::Print { values, .. } => values.iter().collect(),
@@ -278,7 +283,9 @@ impl Rvalue {
             | Rvalue::Cast { value, .. }
             | Rvalue::Repeat(value, _)
             | Rvalue::VecRemove(_, value)
-            | Rvalue::VecGet(_, value) => vec![value],
+            | Rvalue::VecGet(_, value)
+            | Rvalue::SlotTake(_, value)
+            | Rvalue::SlotRef(_, value) => vec![value],
             Rvalue::Binary { left, right, .. } | Rvalue::VecRepeat(left, right) => {
                 vec![left, right]
             }

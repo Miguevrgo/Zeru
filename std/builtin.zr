@@ -1775,13 +1775,64 @@ fn __zeru_string_cmp(a: &String, b: &String) i32 {
     return __zeru_str_cmp(*a, *b);
 }
 
+fn __zeru_read_u32(p: *u8) u64 {
+    var out: u32 = 0;
+    __zeru_copy_bytes((&var out) as *u8, p, 4);
+    return out as u64;
+}
+
+fn __zeru_read_u64(p: *u8) u64 {
+    var out: u64 = 0;
+    __zeru_copy_bytes((&var out) as *u8, p, 8);
+    return out;
+}
+
 // The hash of the bytes of `text`, for map keys holding text.
 fn __zeru_str_hash(text: str) u64 {
-    var bits: u64 = 14695981039346656037;
-    for byte in text {
-        bits = (bits ^ byte as u64) *% 1099511628211;
+    const len = text.len();
+    const p = text as *u8;
+    const k1: u64 = 11400714785074694791;
+    const k2: u64 = 14029467366897019727;
+    const k3: u64 = 1609587929392839161;
+    var h: u64 = (len as u64) *% k3;
+    if len == 0 {
+        return h;
     }
-    return bits;
+    if len < 4 {
+        const packed = ((*p as u64) << 16)
+            | ((*(p + (len >> 1)) as u64) << 8)
+            | (*(p + len - 1) as u64);
+        h = (h ^ packed) *% k1;
+    } else if len <= 8 {
+        const a = __zeru_read_u32(p);
+        const b = __zeru_read_u32(p + len - 4);
+        const h1 = (h +% a *% k2).rotate_left(31) *% k1;
+        const h2 = (h1 ^ b).rotate_left(27) *% k2;
+        h = h1 ^ h2;
+    } else if len <= 16 {
+        const a = __zeru_read_u64(p);
+        const b = __zeru_read_u64(p + len - 8);
+        const h1 = (h +% a *% k2).rotate_left(31) *% k1;
+        const h2 = (h1 +% b *% k3).rotate_left(27) *% k2;
+        h = h1 ^ h2;
+    } else {
+        var h1 = h ^ 9650029242287828579;
+        var h2 = h ^ 2870177450012600261;
+        var at: usize = 0;
+        while at + 16 < len {
+            h1 = (h1 +% __zeru_read_u64(p + at) *% k2).rotate_left(31) *% k1;
+            h2 = (h2 +% __zeru_read_u64(p + at + 8) *% k3).rotate_left(31) *% k2;
+            at += 16;
+        }
+        h1 = (h1 +% __zeru_read_u64(p + len - 16) *% k2).rotate_left(31) *% k1;
+        h2 = (h2 +% __zeru_read_u64(p + len - 8) *% k3).rotate_left(31) *% k2;
+        h = h1.rotate_left(13) +% h2.rotate_left(29);
+    }
+    h ^= h >> 33;
+    h *%= 18397679294719823053;
+    h ^= h >> 33;
+    h *%= 14181476777654086739;
+    return h ^ (h >> 33);
 }
 
 fn __zeru_string_hash(text: &String) u64 {

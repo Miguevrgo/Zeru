@@ -150,7 +150,10 @@ fn fixed_locals(body: &Body) -> Vec<Option<&Constant>> {
                         {
                             found[place.local.0 as usize] = Some(constant);
                         }
-                        Rvalue::AddressOf(target) | Rvalue::Take(target) => {
+                        Rvalue::AddressOf(target)
+                        | Rvalue::Take(target)
+                        | Rvalue::SlotTake(target, _)
+                        | Rvalue::SlotRef(target, _) => {
                             touched[target.local.0 as usize] += 2;
                         }
                         _ => {}
@@ -161,7 +164,8 @@ fn fixed_locals(body: &Body) -> Vec<Option<&Constant>> {
                 | StatementKind::VecClear(place)
                 | StatementKind::VecReserve(place, _)
                 | StatementKind::VecExtend(place, _)
-                | StatementKind::VecShrinkToFit(place) => touched[place.local.0 as usize] += 2,
+                | StatementKind::VecShrinkToFit(place)
+                | StatementKind::SlotPut(place, ..) => touched[place.local.0 as usize] += 2,
                 StatementKind::Asm(asm) => {
                     for place in &asm.outputs {
                         touched[place.local.0 as usize] += 2;
@@ -209,6 +213,7 @@ fn reached(program: &Program, bodies: &[Body]) -> Vec<bool> {
     ]
     .into_iter()
     .chain(program.structs.values().filter_map(|layout| layout.drop))
+    .chain(program.structs.values().filter_map(|layout| layout.copy))
     .chain(program.tests.iter().copied())
     .chain((!program.tests.is_empty()).then_some(runtime.test_index))
     .chain(
@@ -446,6 +451,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             StatementKind::VecReserve(vec, more) => self.vec_reserve(vec, more),
             StatementKind::VecExtend(vec, other) => self.vec_extend(vec, other),
             StatementKind::VecShrinkToFit(vec) => self.vec_shrink(vec),
+            StatementKind::SlotPut(vec, at, item) => self.slot_put(vec, at, item),
             StatementKind::CopyBytes(to, from, count) => {
                 let to = self.operand(to).imm().into_pointer_value();
                 let from = self.operand(from).imm().into_pointer_value();

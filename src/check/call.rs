@@ -290,6 +290,11 @@ impl FnCx<'_, '_> {
                 span,
             );
         }
+        if self.internal_name(name)
+            && let Some(expr) = self.slot_builtin(name, args, span)
+        {
+            return expr;
+        }
         if let Some((owner, variant)) = name.rsplit_once("::")
             && let Some(def) = self.cx.items.lookup_type(module, owner)
         {
@@ -2249,6 +2254,68 @@ impl FnCx<'_, '_> {
         let function = self.cx.prelude_fn(name);
         let text = self.mk(ExprKind::Call(function, args), Types::STRING, span);
         self.view(text)
+    }
+
+    fn slot_builtin(&mut self, name: &str, args: &[Expression], span: Span) -> Option<Expr> {
+        let builtin = match name {
+            "__zeru_slot_put" => Builtin::SlotPut,
+            "__zeru_slot_take" => Builtin::SlotTake,
+            "__zeru_slot_ref" => Builtin::SlotRef,
+            "__zeru_needs_drop" => Builtin::NeedsDrop,
+            _ => return None,
+        };
+        let arity = match builtin {
+            Builtin::NeedsDrop => 1,
+            Builtin::SlotPut => 3,
+            _ => 2,
+        };
+        if args.len() != arity {
+            self.arity_error(name, arity, args, span);
+            return Some(self.reject_args(args, span));
+        }
+        let mut_vec = !matches!(builtin, Builtin::SlotRef | Builtin::NeedsDrop);
+        let Some((vec, elem)) = self.slot_vec(&args[0], mut_vec, span) else {
+            return Some(self.reject_args(&args[1..], span));
+        };
+        let mut values = vec![vec];
+        if arity >= 2 {
+            values.push(self.expr(&args[1], Some(Types::USIZE)));
+        }
+        if builtin == Builtin::SlotPut {
+            let value = self.expr(&args[2], Some(elem));
+            let mut value = self.coerce_or(value, elem, args[2].span, |want, got| {
+                format!("{name} expects {want}, got {got}")
+            });
+            self.consume(&mut value);
+            values.push(value);
+        }
+        let ty = match builtin {
+            Builtin::SlotTake => elem,
+            Builtin::SlotRef => self.cx.types.intern(TyKind::Ref(elem)),
+            Builtin::NeedsDrop => Types::BOOL,
+            _ => Types::VOID,
+        };
+        Some(self.mk(ExprKind::Builtin(builtin, values), ty, span))
+    }
+
+    fn slot_vec(&mut self, arg: &Expression, mutable: bool, span: Span) -> Option<(Expr, Ty)> {
+        let vec = self.expr(arg, None);
+        let ty = vec.ty;
+        let inner = match (self.cx.types.kind(ty), mutable) {
+            (TyKind::RefMut(inner), _) => *inner,
+            (TyKind::Ref(inner), false) => *inner,
+            _ => {
+                let want = if mutable { "&var Vec<..>" } else { "&Vec<..>" };
+                self.error(format!("expected {want}"), arg.span);
+                return None;
+            }
+        };
+        let TyKind::Vec(elem) = *self.cx.types.kind(inner) else {
+            self.error("expected reference to Vec", arg.span);
+            return None;
+        };
+        let wrapped = self.mk(ExprKind::AddressOf(Place::Deref(Box::new(vec))), ty, span);
+        Some((wrapped, elem))
     }
 }
 

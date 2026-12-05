@@ -20,7 +20,7 @@ import std.collections.hashmap::{HashMap};
 // println("{} {}", seen.len(), seen.contains(&9)); // 3 true
 // ```
 pub struct HashSet<K: Hash> {
-    members: HashMap<K, bool>,
+    members: HashMap<K, ()>,
 
     // Returns an empty set.
     //
@@ -60,7 +60,7 @@ pub struct HashSet<K: Hash> {
     // ```
     pub fn insert(var self, key: K) bool {
         const before = self.members.len();
-        self.members.insert(key, true);
+        self.members.insert(key, ());
         return self.members.len() > before;
     }
 

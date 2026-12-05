@@ -341,7 +341,8 @@ fn changes_through(body: &Body, program: &Program, field: u32) -> bool {
                 dest,
                 Rvalue::Use(Operand::Copy(source))
                 | Rvalue::AddressOf(source)
-                | Rvalue::VecGet(source, _),
+                | Rvalue::VecGet(source, _)
+                | Rvalue::SlotRef(source, _),
             ) = &statement.kind
             {
                 copies.push(((b, at), dest, source));
@@ -493,7 +494,9 @@ impl<'a> Cx<'a> {
                 };
                 let place = match rvalue {
                     Rvalue::AddressOf(place) if cx.is_ref(dest) => place.clone(),
-                    Rvalue::VecGet(place, _) => place.clone().project(Projection::Index(RETURN)),
+                    Rvalue::VecGet(place, _) | Rvalue::SlotRef(place, _) => {
+                        place.clone().project(Projection::Index(RETURN))
+                    }
                     _ => continue,
                 };
                 cx.made.insert((b, at), cx.loans.len());
@@ -863,7 +866,7 @@ impl<'a> Cx<'a> {
         facts: &BTreeSet<Fact>,
     ) -> Vec<(usize, bool)> {
         match rvalue {
-            Rvalue::AddressOf(place) | Rvalue::VecGet(place, _) => {
+            Rvalue::AddressOf(place) | Rvalue::VecGet(place, _) | Rvalue::SlotRef(place, _) => {
                 let Some(&loan) = self.made.get(&at) else {
                     return self.carried(place, facts);
                 };
@@ -880,6 +883,7 @@ impl<'a> Cx<'a> {
             Rvalue::DeepCopy(place)
             | Rvalue::VecPop(place)
             | Rvalue::VecRemove(place, _)
+            | Rvalue::SlotTake(place, _)
             | Rvalue::Take(place) => self.carried(place, facts),
             Rvalue::Binary {
                 op: BinOp::PtrAdd | BinOp::PtrSub,
@@ -1062,7 +1066,9 @@ impl<'a> Cx<'a> {
                 let carried = self.carried_rvalue(rvalue, (b, at), facts);
                 self.store(facts, dest, carried)
             }
-            StatementKind::VecPush(vec, item) | StatementKind::VecInsert(vec, _, item) => {
+            StatementKind::VecPush(vec, item)
+            | StatementKind::VecInsert(vec, _, item)
+            | StatementKind::SlotPut(vec, _, item) => {
                 let carried = self.carried_operand(item, facts);
                 self.store(facts, vec, carried)
             }
@@ -1814,8 +1820,12 @@ impl Body {
                     | Rvalue::Len(place)
                     | Rvalue::Capacity(place)
                     | Rvalue::Discriminant(place)
-                    | Rvalue::VecGet(place, _) => out.push((place.clone(), Role::Read)),
-                    Rvalue::VecPop(place) | Rvalue::VecRemove(place, _) | Rvalue::Take(place) => {
+                    | Rvalue::VecGet(place, _)
+                    | Rvalue::SlotRef(place, _) => out.push((place.clone(), Role::Read)),
+                    Rvalue::VecPop(place)
+                    | Rvalue::VecRemove(place, _)
+                    | Rvalue::SlotTake(place, _)
+                    | Rvalue::Take(place) => {
                         out.push((place.clone(), Role::Realloc))
                     }
                     _ => {}
@@ -1827,7 +1837,8 @@ impl Body {
             | StatementKind::VecClear(place)
             | StatementKind::VecReserve(place, _)
             | StatementKind::VecExtend(place, _)
-            | StatementKind::VecShrinkToFit(place) => out.push((place.clone(), Role::Realloc)),
+            | StatementKind::VecShrinkToFit(place)
+            | StatementKind::SlotPut(place, ..) => out.push((place.clone(), Role::Realloc)),
             StatementKind::StorageDead(local) => out.push((Place::local(*local), Role::Dead)),
             StatementKind::Asm(asm) => {
                 out.extend(asm.outputs.iter().map(|place| (place.clone(), Role::Write)))

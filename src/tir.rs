@@ -49,6 +49,7 @@ pub struct Runtime {
 pub struct StructLayout {
     pub fields: Vec<Ty>,
     pub drop: Option<FnId>,
+    pub copy: Option<FnId>,
 }
 
 pub struct EnumLayout {
@@ -479,6 +480,10 @@ pub enum Builtin {
     Slice,
     HashBits,
     Replace,
+    SlotPut,
+    SlotTake,
+    SlotRef,
+    NeedsDrop,
     Bits(BitOp),
     Simd(SimdOp),
 }

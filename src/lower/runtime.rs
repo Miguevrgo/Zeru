@@ -612,6 +612,39 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         self.store_vec(vec, ty, resized, current, current);
     }
 
+    fn slot_ptr(&mut self, place: &Place, at: &Operand) -> (PointerValue<'ctx>, Ty) {
+        let at = self.operand(at).imm().into_int_value();
+        let (vec, ty, elem) = self.vec_at(place);
+        if self.mode.emit_safety_checks() {
+            let cap = self.load_field(vec, ty, 2).into_int_value();
+            let oob = self
+                .builder
+                .build_int_compare(IntPredicate::UGE, at, cap, "oob")
+                .unwrap();
+            self.trap_if(oob, "index out of bounds");
+        }
+        let data = self.load_field(vec, ty, 0).into_pointer_value();
+        (self.buffer_slot(data, elem, at), elem)
+    }
+
+    pub(super) fn slot_put(&mut self, place: &Place, at: &Operand, item: &Operand) {
+        let staged = self.operand(item);
+        let (slot, elem) = self.slot_ptr(place, at);
+        self.store_val(slot, staged, elem);
+    }
+
+    pub(super) fn slot_take(&mut self, place: &Place, at: &Operand) -> Val<'ctx> {
+        let (slot, elem) = self.slot_ptr(place, at);
+        let taken = self.alloca(elem, "taken");
+        self.copy_bits(taken, slot, elem);
+        self.load_val(taken, elem)
+    }
+
+    pub(super) fn slot_ref(&mut self, place: &Place, at: &Operand) -> Val<'ctx> {
+        let (slot, _) = self.slot_ptr(place, at);
+        Val::Imm(slot.into())
+    }
+
     fn stack_global(&self) -> PointerValue<'ctx> {
         self.module
             .get_global("__zeru_stack")

@@ -1640,6 +1640,20 @@ impl<'a> Builder<'a> {
                     Builtin::VecShrinkToFit => {
                         return self.push(StatementKind::VecShrinkToFit(held));
                     }
+                    Builtin::SlotPut => {
+                        let at = operand(self, 1);
+                        let item = operand(self, 2);
+                        return self.push(StatementKind::SlotPut(held, at, item));
+                    }
+                    Builtin::SlotTake => Rvalue::SlotTake(held, operand(self, 1)),
+                    Builtin::SlotRef => Rvalue::SlotRef(held, operand(self, 1)),
+                    Builtin::NeedsDrop => {
+                        let elem = self
+                            .types()
+                            .elem(self.place_ty(&held))
+                            .expect("a Vec has an element type");
+                        Rvalue::Use(constant(self.program.needs_drop(elem) as i128, Types::BOOL))
+                    }
                     Builtin::Slice => {
                         let mutable = dest.as_ref().is_some_and(|dest| {
                             matches!(self.types().kind(self.place_ty(dest)), TyKind::SliceMut(_))

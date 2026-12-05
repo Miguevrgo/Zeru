@@ -370,15 +370,26 @@ impl<'a> Checker<'a> {
                 let drop = self
                     .items
                     .method(def, "drop")
+                    .map(|method| self.instance(method, args.clone(), Span::default()));
+                let copy = (self.items.is_std(def) && !self.runs_drop(ty))
+                    .then(|| self.items.method(def, "__copy"))
+                    .flatten()
                     .map(|method| self.instance(method, args, Span::default()));
-                structs.insert(ty, tir::StructLayout { fields, drop });
+                structs.insert(ty, tir::StructLayout { fields, drop, copy });
             }
             done = upto;
             self.drain();
         }
         for closure in &self.closures {
             let fields = closure.fields.clone();
-            structs.insert(closure.ty, tir::StructLayout { fields, drop: None });
+            structs.insert(
+                closure.ty,
+                tir::StructLayout {
+                    fields,
+                    drop: None,
+                    copy: None,
+                },
+            );
         }
         (structs, enums)
     }
@@ -850,7 +861,12 @@ impl<'a> Checker<'a> {
                 seen.push(ty);
                 match self.items.item(def).kind {
                     ItemKind::Struct => {
-                        self.items.method(def, "drop").is_some()
+                        // A std struct with `__copy` manages its own slots,
+                        // its `drop` only drops elements, and its fields expose them.
+                        let has_copy = self.items.is_std(def)
+                            && self.items.method(def, "__copy").is_some();
+                        let own_drop = (!has_copy || vec) && self.items.method(def, "drop").is_some();
+                        own_drop
                             || self
                                 .fields_of(ty)
                                 .into_iter()
@@ -903,8 +919,16 @@ impl<'a> Checker<'a> {
             }
             return;
         }
-        if let (false, Some(drop)) = (args.is_empty(), self.items.method(def, "drop")) {
-            self.instance(drop, args, span);
+        if !args.is_empty() {
+            if let Some(drop) = self.items.method(def, "drop") {
+                self.instance(drop, args.clone(), span);
+            }
+            if self.items.is_std(def)
+                && !self.runs_drop(ty)
+                && let Some(copy) = self.items.method(def, "__copy")
+            {
+                self.instance(copy, args, span);
+            }
         }
     }
 

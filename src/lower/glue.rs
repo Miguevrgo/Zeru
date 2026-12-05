@@ -147,6 +147,13 @@ impl<'ctx> Lower<'_, 'ctx> {
                 })
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
+                if let Some(copy_fn) = self.program.structs.get(&ty).and_then(|s| s.copy) {
+                    let copy_fn = self.functions[copy_fn.0 as usize];
+                    self.builder
+                        .build_call(copy_fn, &[src.into(), dst.into()], "")
+                        .unwrap();
+                    return;
+                }
                 self.each_part(&[dst, src], ty, |this, parts, part| {
                     this.call_copy(parts[0], parts[1], part)
                 });

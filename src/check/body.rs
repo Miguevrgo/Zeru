@@ -1854,6 +1854,8 @@ fn effects(cx: &Checker, expr: &mut Expr, watched: &[LocalId]) -> bool {
                         | Builtin::VecIsEmpty
                         | Builtin::VecCapacity
                         | Builtin::VecGet
+                        | Builtin::SlotRef
+                        | Builtin::NeedsDrop
                         | Builtin::IsSome
                         | Builtin::IsNone
                         | Builtin::IsOk

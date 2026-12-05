@@ -52,18 +52,33 @@ pub struct BinaryHeap<T: Ord> {
     pub fn push(var self, val: T) {
         self.data.push(val);
         var idx = self.data.len() - 1;
+        if idx == 0 {
+            return;
+        }
+        const first_parent = (idx - 1) / 2;
+        const done = match self.min {
+            true => self.data[idx] >= self.data[first_parent],
+            false => self.data[idx] <= self.data[first_parent],
+        };
+        if done {
+            return;
+        }
+        const held = __zeru_slot_take(&var self.data, idx);
+        __zeru_slot_put(&var self.data, idx, __zeru_slot_take(&var self.data, first_parent));
+        idx = first_parent;
         while idx > 0 {
             const parent = (idx - 1) / 2;
             const settled = match self.min {
-                true => self.data[idx] >= self.data[parent],
-                false => self.data[idx] <= self.data[parent],
+                true => held >= self.data[parent],
+                false => held <= self.data[parent],
             };
             if settled {
                 break;
             }
-            self.data.swap(idx, parent);
+            __zeru_slot_put(&var self.data, idx, __zeru_slot_take(&var self.data, parent));
             idx = parent;
         }
+        __zeru_slot_put(&var self.data, idx, held);
     }
 
     // Removes the largest value, or the smallest in a heap from `new_min`,
@@ -82,15 +97,38 @@ pub struct BinaryHeap<T: Ord> {
     // println("{}", heap.pop().is_none()); // true
     // ```
     pub fn pop(var self) T? {
-        if self.data.len() > 1 {
-            self.data.swap(0, self.data.len() - 1);
+        if self.data.len() <= 1 {
+            return self.data.pop();
         }
-        const first = self.data.pop();
+        const first = __zeru_slot_take(&var self.data, 0);
+        const last = self.data.pop().unwrap();
         const count = self.data.len();
-        match self.min {
-            true => __zeru_sift(&var self.data, 0, 0, count, fn(a, b) a > b),
-            false => __zeru_sift(&var self.data, 0, 0, count, fn(a, b) a < b),
+        var hole: usize = 0;
+        while 2 * hole + 1 < count {
+            var child = 2 * hole + 1;
+            const better = match self.min {
+                true => child + 1 < count && self.data[child + 1] < self.data[child],
+                false => child + 1 < count && self.data[child + 1] > self.data[child],
+            };
+            if better {
+                child += 1;
+            }
+            __zeru_slot_put(&var self.data, hole, __zeru_slot_take(&var self.data, child));
+            hole = child;
         }
+        while hole > 0 {
+            const parent = (hole - 1) / 2;
+            const settled = match self.min {
+                true => last >= self.data[parent],
+                false => last <= self.data[parent],
+            };
+            if settled {
+                break;
+            }
+            __zeru_slot_put(&var self.data, hole, __zeru_slot_take(&var self.data, parent));
+            hole = parent;
+        }
+        __zeru_slot_put(&var self.data, hole, last);
         return first;
     }
 
