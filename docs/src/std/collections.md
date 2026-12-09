@@ -17,7 +17,7 @@ import std.collections.binary_heap::{BinaryHeap};
 | `BinaryHeap<T>` | values, largest (or smallest) out first | `push`, `pop`, `peek` |
 
 All of them also have `new()`, `len()`, `is_empty()` and `clear()`;
-HashMap and HashSet also `with_capacity(n)`, room for `n` entries before they grow.
+HashMap, HashSet and VecDeque also `with_capacity(n)`, room for `n` values before they grow.
 
 ## HashMap and HashSet
 

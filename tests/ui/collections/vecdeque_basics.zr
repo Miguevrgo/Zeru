@@ -27,4 +27,26 @@ fn main() {
     println("{} {} {}", sum, words.len(), words.at(4).unwrap().len());
     words.clear();
     println("{} {}", words.is_empty(), words.front().is_none());
+
+    var zero: VecDeque<i32> = VecDeque.with_capacity(0);
+    zero.push_front(7);
+    zero.push_back(8);
+    var one: VecDeque<i32> = VecDeque.with_capacity(1);
+    one.push_front(10);
+    one.push_back(20);
+    var sized = VecDeque.with_capacity(5);
+    for j in 0..6 {
+        sized.push_back(j);
+    }
+    const copy = sized.copy();
+    println(
+        "{} {} {} {} {} {} {}",
+        zero.pop_front().unwrap(),
+        zero.pop_back().unwrap(),
+        one.pop_front().unwrap(),
+        one.pop_back().unwrap(),
+        sized.len(),
+        *copy.front().unwrap(),
+        *copy.back().unwrap(),
+    );
 }

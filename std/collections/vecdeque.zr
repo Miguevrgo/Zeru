@@ -34,6 +34,34 @@ pub struct VecDeque<T> {
         return VecDeque { buf: Vec.new(), head: 0, count: 0 };
     }
 
+    // Returns an empty queue with room for at least `n` values, so adding
+    // that many never grows it.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.vecdeque::{VecDeque};
+    //
+    // var queue: VecDeque<i32> = VecDeque.with_capacity(5);
+    // for n in 0..5 {
+    //     queue.push_back(n);
+    // }
+    // println("{} {}", queue.len(), queue.pop_front().unwrap()); // 5 0
+    // ```
+    pub fn with_capacity(n: usize) VecDeque<T> {
+        if n == 0 {
+            return VecDeque.new();
+        }
+        var cap: usize = 1;
+        while cap < n && cap <= usize.MAX / 2 {
+            cap *= 2;
+        }
+        if cap < n {
+            cap = n;
+        }
+        return VecDeque { buf: Vec.with_capacity(cap), head: 0, count: 0 };
+    }
+
     // Adds `val` at the back.
     pub fn push_back(var self, val: T) {
         if self.count == self.buf.capacity() {
