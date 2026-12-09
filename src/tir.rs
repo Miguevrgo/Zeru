@@ -485,6 +485,7 @@ pub enum Builtin {
     SlotRef,
     NeedsDrop,
     Bits(BitOp),
+    Sqrt,
     Simd(SimdOp),
 }
 

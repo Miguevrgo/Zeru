@@ -1590,6 +1590,7 @@ impl<'a> Builder<'a> {
                 let amount = (args.len() > 1).then(|| operand(self, 1));
                 Rvalue::Bits(op, value, amount)
             }
+            Builtin::Sqrt => Rvalue::Sqrt(operand(self, 0)),
             Builtin::VecWithCapacity => Rvalue::VecNew(Some(operand(self, 0))),
             Builtin::Simd(op) => return self.simd(dest, op, args),
             _ => {

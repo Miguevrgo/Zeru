@@ -760,7 +760,7 @@ impl<'a> Checker<'a> {
     fn check_bound_names(&mut self, generics: &[TypeParameter], module: ModuleId, span: Span) {
         for bound in generics.iter().filter_map(|param| param.bound.as_ref()) {
             if matches!(bound.as_str(), "Eq" | "Ord" | "Num" | "Hash")
-                || bound == "Int" && self.sources.in_std(span)
+                || matches!(bound.as_str(), "Int" | "Float") && self.sources.in_std(span)
             {
                 continue;
             }
@@ -980,6 +980,7 @@ impl<'a> Checker<'a> {
                 "Ord" => self.operator_applies(&Token::Lt, arg),
                 "Num" => self.operator_applies(&Token::Plus, arg),
                 "Int" => self.types.as_int(arg).is_some(),
+                "Float" => self.types.is_float(arg),
                 "Hash" => self.hashes(arg),
                 _ => match self.items.lookup_trait(module, bound) {
                     Some(trait_def) => self.has_trait_methods(arg, trait_def, module),
@@ -990,6 +991,7 @@ impl<'a> Checker<'a> {
                 let (base, shown) = (self.items.shown(def), self.types.show(arg));
                 let message = match bound.as_str() {
                     "Int" => format!("'{base}' takes integers, not {shown}"),
+                    "Float" => format!("'{base}' takes floats, not {shown}"),
                     _ => format!(
                         "'{base}' asks for {}: {bound}, which {shown} does not satisfy",
                         param.name

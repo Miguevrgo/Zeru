@@ -30,13 +30,13 @@ Error: Function 'abs' not defined
    │ Help: 'abs' is in std.math; import it, and call it as math::abs
    │           import std.math;
 ───╯
-Error: Function 'math::sqrt' not defined
+Error: Function 'math::cbrt' not defined
    ╭─[ tests/ui/diagnostics/imports_suggested.zr:5:13 ]
    │
- 5 │     var r = math::sqrt(2.0);
+ 5 │     var r = math::cbrt(2.0);
    │             ─────┬────
-   │                  ╰────── Function 'math::sqrt' not defined
+   │                  ╰────── Function 'math::cbrt' not defined
    │
-   │ Help: std.math has no 'sqrt'
+   │ Help: std.math has no 'cbrt'
 ───╯
 [-] Error: aborting due to previous error

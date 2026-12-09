@@ -209,6 +209,7 @@ pub enum Rvalue {
     Take(Place),
     /// An integer's bit method, with the amount to rotate by if any.
     Bits(BitOp, Operand, Option<Operand>),
+    Sqrt(Operand),
     /// A std.simd operation on vectors, or loading one from a slice.
     Simd(SimdOp, Vec<Operand>),
 }
@@ -285,7 +286,8 @@ impl Rvalue {
             | Rvalue::VecRemove(_, value)
             | Rvalue::VecGet(_, value)
             | Rvalue::SlotTake(_, value)
-            | Rvalue::SlotRef(_, value) => vec![value],
+            | Rvalue::SlotRef(_, value)
+            | Rvalue::Sqrt(value) => vec![value],
             Rvalue::Binary { left, right, .. } | Rvalue::VecRepeat(left, right) => {
                 vec![left, right]
             }

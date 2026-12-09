@@ -264,6 +264,10 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             Rvalue::Use(operand) => self.operand(operand),
             Rvalue::Take(place) => self.read(place),
             Rvalue::Bits(op, value, amount) => Val::Imm(self.bits(*op, value, amount.as_ref())),
+            Rvalue::Sqrt(value) => {
+                let float = self.operand(value).imm();
+                Val::Imm(self.intrinsic("llvm.sqrt", float.get_type(), &[float.into()]))
+            }
             Rvalue::AddressOf(place) => Val::Imm(self.place(place).into()),
             Rvalue::Binary {
                 op,

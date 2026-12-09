@@ -14,11 +14,25 @@ Error: 'math::div_euclid' takes integers, not f64
     │                ─────────────┬────────────
     │                             ╰────────────── 'math::div_euclid' takes integers, not f64
 ────╯
-Error: Unknown trait 'Int' in a bound
-    ╭─[ tests/ui/generics/bound_not_met.zr:16:16 ]
+Error: 'math::sqrt' takes floats, not i32
+    ╭─[ tests/ui/generics/bound_not_met.zr:15:16 ]
     │
- 16 │ fn low_bits<T: Int>(a: T) T {
+ 15 │     var root = math::sqrt(7);
+    │                ──────┬──────
+    │                      ╰──────── 'math::sqrt' takes floats, not i32
+────╯
+Error: Unknown trait 'Int' in a bound
+    ╭─[ tests/ui/generics/bound_not_met.zr:17:16 ]
+    │
+ 17 │ fn low_bits<T: Int>(a: T) T {
     │                ─┬─
     │                 ╰─── Unknown trait 'Int' in a bound
+────╯
+Error: Unknown trait 'Float' in a bound
+    ╭─[ tests/ui/generics/bound_not_met.zr:20:18 ]
+    │
+ 20 │ fn half_float<T: Float>(a: T) T {
+    │                  ──┬──
+    │                    ╰──── Unknown trait 'Float' in a bound
 ────╯
 [-] Error: aborting due to previous error

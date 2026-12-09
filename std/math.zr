@@ -130,6 +130,22 @@ pub fn pow<T: Num>(base: T, exp: u32) T {
     return result;
 }
 
+// Returns the square root of `x`.
+//
+// Negative numbers yield `NaN`, and `-0.0` stays `-0.0`.
+//
+// # Examples
+//
+// ```zeru
+// import std.math;
+//
+// println("{}", math::sqrt(9.0)); // 3.0
+// println("{}", math::sqrt(2.0 as f32)); // 1.4142135
+// ```
+pub fn sqrt<T: Float>(x: T) T {
+    return __zeru_sqrt(x);
+}
+
 // Returns whether `n` is a power of two: 1, 2, 4, 8 and so on.
 //
 // # Examples

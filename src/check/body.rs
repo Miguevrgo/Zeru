@@ -1865,6 +1865,7 @@ fn effects(cx: &Checker, expr: &mut Expr, watched: &[LocalId]) -> bool {
                         | Builtin::Slice
                         | Builtin::HashBits
                         | Builtin::Bits(_)
+                        | Builtin::Sqrt
                 )
         }
         ExprKind::Assign { place, .. } | ExprKind::CompoundAssign { place, .. } => hit(place),

@@ -1373,6 +1373,15 @@ impl Eval<'_, '_> {
                 };
                 bits(op, value, self.int_ty(args[0].ty), amount)
             }
+            Builtin::Sqrt => {
+                let Value::Float(x) = self.expr(&args[0])? else {
+                    unreachable!("sqrt takes a float")
+                };
+                match args[0].ty == Types::F32 {
+                    true => Value::Float(f64::from((x as f32).sqrt())),
+                    false => Value::Float(x.sqrt()),
+                }
+            }
             Builtin::Flush => return cannot("print", span),
             Builtin::Simd(_) => return cannot("use std.simd", span),
             _ => return cannot("use a Vec or a String: they live on the heap", span),

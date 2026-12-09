@@ -290,6 +290,21 @@ impl FnCx<'_, '_> {
                 span,
             );
         }
+        if name == "__zeru_sqrt" && self.internal_name(name) {
+            let [value] = args else {
+                self.error(format!("{name} takes one float"), span);
+                return self.reject_args(args, span);
+            };
+            let value = self.expr(value, None);
+            let ty = value.ty;
+            if !self.cx.types.is_float(ty)
+                && !self.cx.types.contains_param(ty)
+                && !self.cx.types.is_error(ty)
+            {
+                self.error(format!("{name} takes a float"), span);
+            }
+            return self.mk(ExprKind::Builtin(Builtin::Sqrt, vec![value]), ty, span);
+        }
         if self.internal_name(name)
             && let Some(expr) = self.slot_builtin(name, args, span)
         {
