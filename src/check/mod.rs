@@ -863,9 +863,10 @@ impl<'a> Checker<'a> {
                     ItemKind::Struct => {
                         // A std struct with `__copy` manages its own slots,
                         // its `drop` only drops elements, and its fields expose them.
-                        let has_copy = self.items.is_std(def)
-                            && self.items.method(def, "__copy").is_some();
-                        let own_drop = (!has_copy || vec) && self.items.method(def, "drop").is_some();
+                        let has_copy =
+                            self.items.is_std(def) && self.items.method(def, "__copy").is_some();
+                        let own_drop =
+                            (!has_copy || vec) && self.items.method(def, "drop").is_some();
                         own_drop
                             || self
                                 .fields_of(ty)

@@ -1825,9 +1825,7 @@ impl Body {
                     Rvalue::VecPop(place)
                     | Rvalue::VecRemove(place, _)
                     | Rvalue::SlotTake(place, _)
-                    | Rvalue::Take(place) => {
-                        out.push((place.clone(), Role::Realloc))
-                    }
+                    | Rvalue::Take(place) => out.push((place.clone(), Role::Realloc)),
                     _ => {}
                 }
                 out.push((dest.clone(), Role::Write));
