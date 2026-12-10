@@ -103,6 +103,7 @@ struct Frame {
     body: Rc<Body>,
     owned: Vec<(usize, Ty)>,
     temps: Vec<(usize, Ty)>,
+    promote: Vec<*const Expr>,
     moved: HashSet<usize>,
     at: Span,
 }
@@ -114,6 +115,7 @@ impl Frame {
             body,
             owned: Vec::new(),
             temps: Vec::new(),
+            promote: Vec::new(),
             moved: HashSet::new(),
             at,
         }
@@ -202,9 +204,8 @@ impl Checker<'_> {
                 let values = self.literals(parts, &tys, span);
                 ExprKind::Struct((0..).zip(values).collect())
             }
-            (Value::Variant(at, fields), TyKind::Adt(def, args)) => {
+            (Value::Variant(at, fields), TyKind::Adt(def, _)) => {
                 let tys = self.variants_of(def)[*at as usize].1.clone();
-                let tys = self.types.subst_all(&tys, &args);
                 ExprKind::Variant(*at, self.literals(fields, &tys, span))
             }
             (Value::Optional(None), _) => ExprKind::None,
@@ -313,13 +314,15 @@ impl Eval<'_, '_> {
             );
         }
         let def = self.cx.queued[id.0 as usize].def;
-        if def == self.exit {
+        if def == Some(self.exit) {
             return cannot("call exit(), which ends the program", span);
         }
-        if def == self.swap {
+        if def == Some(self.swap) {
             return self.swap(args, span);
         }
-        if def == self.size {
+        if def == Some(self.size) {
+            // Only used by std/builtin.zr to scale pointer offsets; the
+            // const evaluator indexes slots directly, so stride 1 is exact.
             return Ok(Value::Int(1));
         }
         let body = self.body(id);
@@ -532,12 +535,11 @@ impl Eval<'_, '_> {
                 Value::Optional(Some(_)) | Value::Outcome(true, _) => vec![inner],
                 _ => Vec::new(),
             },
-            TyKind::Adt(def, args) if self.cx.items.item(def).kind == ItemKind::Enum => {
+            TyKind::Adt(def, _) if self.cx.items.item(def).kind == ItemKind::Enum => {
                 let Value::Variant(at, _) = *self.at(loc) else {
                     unreachable!("an enum is one of its variants")
                 };
-                let fields = self.cx.variants_of(def)[at as usize].1.clone();
-                self.cx.types.subst_all(&fields, &args)
+                self.cx.variants_of(def)[at as usize].1.clone()
             }
             _ => self
                 .cx
@@ -582,16 +584,10 @@ impl Eval<'_, '_> {
     fn run_stmt(&mut self, stmt: &Stmt) -> Run<()> {
         match &stmt.kind {
             StmtKind::Let(local, value) => {
-                let mark = self.frame().temps.len();
-                let held = self.expr(value)?;
-                self.set_local(*local, held);
-                for ty in value.borrowed_temps() {
-                    let frame = self.frame();
-                    if let Some(at) = frame.temps[mark..].iter().rposition(|t| t.1 == ty) {
-                        let kept = frame.temps.remove(mark + at);
-                        frame.owned.push(kept);
-                    }
-                }
+                let saved = std::mem::replace(&mut self.frame().promote, value.borrowed_temps());
+                let held = self.expr(value);
+                self.frame().promote = saved;
+                self.set_local(*local, held?);
                 self.own(*local);
             }
             StmtKind::Expr(expr) => {
@@ -841,10 +837,21 @@ impl Eval<'_, '_> {
                 _ => unreachable!("a reference is followed"),
             },
             Place::Temp(value) => {
+                let promote = self
+                    .frame()
+                    .promote
+                    .iter()
+                    .position(|&p| std::ptr::eq(p, value.as_ref()))
+                    .map(|i| self.frame().promote.swap_remove(i))
+                    .is_some();
                 let held = self.expr(value)?;
                 let loc = self.temp(held);
                 if !matches!(value.kind, ExprKind::Read(_)) && self.needs_drop(value.ty) {
-                    self.frame().temps.push((loc.slot, value.ty));
+                    let frame = self.frame();
+                    match promote {
+                        true => frame.owned.push((loc.slot, value.ty)),
+                        false => frame.temps.push((loc.slot, value.ty)),
+                    }
                 }
                 loc
             }
@@ -1139,7 +1146,7 @@ impl Eval<'_, '_> {
         self.drop_at(loc.clone(), ty)
     }
 
-    /// The text an assert's `message` prints, when its values are numbers,
+    /// The text an assert's `message` prints, when its values are integers,
     /// bools or text.
     fn said(&mut self, message: &Expr) -> Option<String> {
         let ExprKind::Print { pieces, values, .. } = &message.kind else {
@@ -1534,7 +1541,7 @@ fn compare(a: &Value, b: &Value) -> i32 {
             .zip(b)
             .map(|(a, b)| compare(a, b))
             .find(|&o| o != 0)
-            .unwrap_or(0),
+            .unwrap_or_else(|| sign(a.len().cmp(&b.len()))),
         _ => 0,
     }
 }

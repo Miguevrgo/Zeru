@@ -52,4 +52,11 @@ Error: zip walks two sequences side by side in a for: for (a, b) in zip(xs, ys)
     │             ─────┬─────
     │                  ╰─────── zip walks two sequences side by side in a for: for (a, b) in zip(xs, ys)
 ────╯
+Error: Unknown type 'NoSuchType'
+    ╭─[ tests/ui/destructuring/errors.zr:16:18 ]
+    │
+ 16 │     const (_bad: NoSuchType, _ok) = (1, 2);
+    │                  ─────┬────
+    │                       ╰────── Unknown type 'NoSuchType'
+────╯
 [-] Error: aborting due to previous error

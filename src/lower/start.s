@@ -65,8 +65,8 @@ __zeru_stack:
 # so they are right for overlapping buffers too. Larger ones read the first
 # and last 64 bytes first, move the 64-byte blocks of the destination's
 # aligned middle away from the overlap, each read whole before it is
-# written, and write the two ends last; from 2 KiB a forward copy is rep
-# movsb, which the processor runs fastest.
+# written, and write the two ends last; from 2 KiB a forward copy uses
+# rep movsb (fast on x86-64-v2+ ERMS CPUs).
     .globl memcpy
     .type memcpy, @function
     .globl memmove
@@ -74,6 +74,8 @@ __zeru_stack:
 memcpy:
 memmove:
     mov %rdi, %rax
+    cmp %rsi, %rdi
+    je 9f
     cmp $16, %rdx
     ja 3f
     cmp $8, %rdx
@@ -95,7 +97,6 @@ memmove:
     test %rdx, %rdx
     jz 9f
     movzbl (%rsi), %r8d
-    movzbl -1(%rsi,%rdx), %r9d
     cmp $2, %rdx
     jb 8f
     movzwl (%rsi), %r8d
@@ -404,18 +405,55 @@ memset:
 memcmp:
 bcmp:
     xor %eax, %eax
-    test %rdx, %rdx
-    jz 2f
+    cmp %rsi, %rdi
+    je 4f
+    cmp $16, %rdx
+    jb 2f
 1:
+    movdqu (%rdi), %xmm0
+    movdqu (%rsi), %xmm1
+    pcmpeqb %xmm1, %xmm0
+    pmovmskb %xmm0, %ecx
+    xor $0xffff, %ecx
+    jnz 3f
+    add $16, %rdi
+    add $16, %rsi
+    sub $16, %rdx
+    cmp $16, %rdx
+    jae 1b
+    test %rdx, %rdx
+    jz 4f
+    movdqu -16(%rdi,%rdx), %xmm0
+    movdqu -16(%rsi,%rdx), %xmm1
+    pcmpeqb %xmm1, %xmm0
+    pmovmskb %xmm0, %ecx
+    xor $0xffff, %ecx
+    jz 4f
+    bsf %ecx, %ecx
+    lea -16(%rdx,%rcx), %rcx
+    movzbl (%rdi,%rcx), %eax
+    movzbl (%rsi,%rcx), %edx
+    sub %edx, %eax
+    ret
+3:
+    bsf %ecx, %ecx
+    movzbl (%rdi,%rcx), %eax
+    movzbl (%rsi,%rcx), %edx
+    sub %edx, %eax
+    ret
+2:
+    test %rdx, %rdx
+    jz 4f
+5:
     movzbl (%rdi), %eax
     movzbl (%rsi), %ecx
     sub %ecx, %eax
-    jnz 2f
+    jnz 4f
     inc %rdi
     inc %rsi
     dec %rdx
-    jnz 1b
-2:
+    jnz 5b
+4:
     ret
 
 # The bytes before the first zero, for a loop LLVM recognises as strlen.
@@ -423,66 +461,29 @@ bcmp:
     .type strlen, @function
 strlen:
     mov %rdi, %rax
+    mov %rdi, %rcx
+    and $-16, %rax
+    and $15, %ecx
+    pxor %xmm0, %xmm0
+    movdqa (%rax), %xmm1
+    pcmpeqb %xmm0, %xmm1
+    pmovmskb %xmm1, %edx
+    shr %cl, %edx
+    test %edx, %edx
+    jnz 2f
 1:
-    cmpb $0, (%rax)
-    je 2f
-    inc %rax
-    jmp 1b
-2:
+    add $16, %rax
+    movdqa (%rax), %xmm1
+    pcmpeqb %xmm0, %xmm1
+    pmovmskb %xmm1, %edx
+    test %edx, %edx
+    jz 1b
+    bsf %edx, %edx
+    add %rdx, %rax
     sub %rdi, %rax
     ret
-
-# Clear the fraction bits below the binary point; what is already whole,
-# infinite or NaN stays as it is, and what is under 1 keeps only its sign.
-    .globl trunc
-    .type trunc, @function
-trunc:
-    movq %xmm0, %rax
-    mov %rax, %rcx
-    shr $52, %rcx
-    and $0x7ff, %ecx
-    cmp $1075, %ecx
-    jae 2f
-    cmp $1023, %ecx
-    jb 1f
-    mov $1075, %edx
-    sub %ecx, %edx
-    mov %edx, %ecx
-    mov $-1, %rdx
-    shl %cl, %rdx
-    and %rdx, %rax
-    movq %rax, %xmm0
-    ret
-1:
-    movabs $0x8000000000000000, %rdx
-    and %rdx, %rax
-    movq %rax, %xmm0
 2:
-    ret
-
-    .globl truncf
-    .type truncf, @function
-truncf:
-    movd %xmm0, %eax
-    mov %eax, %ecx
-    shr $23, %ecx
-    and $0xff, %ecx
-    cmp $150, %ecx
-    jae 2f
-    cmp $127, %ecx
-    jb 1f
-    mov $150, %edx
-    sub %ecx, %edx
-    mov %edx, %ecx
-    mov $-1, %edx
-    shl %cl, %edx
-    and %edx, %eax
-    movd %eax, %xmm0
-    ret
-1:
-    and $0x80000000, %eax
-    movd %eax, %xmm0
-2:
+    bsf %edx, %eax
     ret
 
 # The x87 partial remainder, repeated until complete, is exact.

@@ -27,6 +27,15 @@ pub struct BinaryHeap<T: Ord> {
     // Returns an empty heap that gives back its largest value first.
     //
     // It allocates nothing until the first `push`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.binary_heap::{BinaryHeap};
+    //
+    // const heap: BinaryHeap<i32> = BinaryHeap.new();
+    // println("{}", heap.is_empty()); // true
+    // ```
     pub fn new() BinaryHeap<T> {
         return BinaryHeap { data: Vec.new(), min: false };
     }
@@ -48,7 +57,25 @@ pub struct BinaryHeap<T: Ord> {
         return BinaryHeap { data: Vec.new(), min: true };
     }
 
+    fn higher(self, a: &T, b: &T) bool {
+        return match self.min {
+            true => *a < *b,
+            false => *a > *b,
+        };
+    }
+
     // Adds `val`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.binary_heap::{BinaryHeap};
+    //
+    // var heap: BinaryHeap<i32> = BinaryHeap.new();
+    // heap.push(2);
+    // heap.push(9);
+    // println("{}", *heap.peek().unwrap()); // 9
+    // ```
     pub fn push(var self, val: T) {
         self.data.push(val);
         var idx = self.data.len() - 1;
@@ -56,11 +83,7 @@ pub struct BinaryHeap<T: Ord> {
             return;
         }
         const first_parent = (idx - 1) / 2;
-        const done = match self.min {
-            true => self.data[idx] >= self.data[first_parent],
-            false => self.data[idx] <= self.data[first_parent],
-        };
-        if done {
+        if !self.higher(&self.data[idx], &self.data[first_parent]) {
             return;
         }
         const held = __zeru_slot_take(&var self.data, idx);
@@ -68,11 +91,7 @@ pub struct BinaryHeap<T: Ord> {
         idx = first_parent;
         while idx > 0 {
             const parent = (idx - 1) / 2;
-            const settled = match self.min {
-                true => held >= self.data[parent],
-                false => held <= self.data[parent],
-            };
-            if settled {
+            if !self.higher(&held, &self.data[parent]) {
                 break;
             }
             __zeru_slot_put(&var self.data, idx, __zeru_slot_take(&var self.data, parent));
@@ -106,11 +125,7 @@ pub struct BinaryHeap<T: Ord> {
         var hole: usize = 0;
         while 2 * hole + 1 < count {
             var child = 2 * hole + 1;
-            const better = match self.min {
-                true => child + 1 < count && self.data[child + 1] < self.data[child],
-                false => child + 1 < count && self.data[child + 1] > self.data[child],
-            };
-            if better {
+            if child + 1 < count && self.higher(&self.data[child + 1], &self.data[child]) {
                 child += 1;
             }
             __zeru_slot_put(&var self.data, hole, __zeru_slot_take(&var self.data, child));
@@ -118,11 +133,7 @@ pub struct BinaryHeap<T: Ord> {
         }
         while hole > 0 {
             const parent = (hole - 1) / 2;
-            const settled = match self.min {
-                true => last >= self.data[parent],
-                false => last <= self.data[parent],
-            };
-            if settled {
+            if !self.higher(&last, &self.data[parent]) {
                 break;
             }
             __zeru_slot_put(&var self.data, hole, __zeru_slot_take(&var self.data, parent));
@@ -155,16 +166,46 @@ pub struct BinaryHeap<T: Ord> {
     }
 
     // Returns how many values the heap holds.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.binary_heap::{BinaryHeap};
+    //
+    // var heap: BinaryHeap<i32> = BinaryHeap.new();
+    // heap.push(4);
+    // println("{}", heap.len()); // 1
+    // ```
     pub fn len(self) usize {
         return self.data.len();
     }
 
     // Returns whether the heap holds no values.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.binary_heap::{BinaryHeap};
+    //
+    // const heap: BinaryHeap<i32> = BinaryHeap.new();
+    // println("{}", heap.is_empty()); // true
+    // ```
     pub fn is_empty(self) bool {
         return self.data.is_empty();
     }
 
     // Removes every value.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.binary_heap::{BinaryHeap};
+    //
+    // var heap: BinaryHeap<i32> = BinaryHeap.new();
+    // heap.push(4);
+    // heap.clear();
+    // println("{}", heap.is_empty()); // true
+    // ```
     pub fn clear(var self) {
         self.data.clear();
     }

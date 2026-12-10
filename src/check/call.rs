@@ -3,7 +3,7 @@
 
 use std::os::unix::ffi::OsStrExt;
 
-use crate::ast::{Expression, ExpressionKind, Spec, TypeSpec, format_pieces};
+use crate::ast::{Expression, ExpressionKind, TypeSpec};
 use crate::errors::{Span, ZeruError};
 use crate::items::{DefId, ItemKind};
 use crate::tir::{
@@ -33,7 +33,6 @@ const EXTEND_FN: &str = "__zeru_extend";
 const HASH_BITS_FN: &str = "__zeru_hash_bits";
 /// str methods, each the prelude's `__zeru_str_<name>` with the str first.
 const STR_METHODS: &[&str] = &[
-    "is_empty",
     "split",
     "contains",
     "find",
@@ -215,10 +214,10 @@ impl FnCx<'_, '_> {
         {
             return self.call_closure(place, ty, args, span);
         }
-        if PRINTS.contains(&name) {
+        if PRINTS.contains(&name) && self.builtin_name(name) {
             return self.print(name, args, span);
         }
-        if name == "assert" {
+        if name == "assert" && self.builtin_name(name) {
             return self.assert(args, span);
         }
         if name == "format" && self.builtin_name(name) {
@@ -329,8 +328,8 @@ impl FnCx<'_, '_> {
             return self.replace(args, span);
         }
         match name {
-            "Ok" => return self.ok(args, expected, span),
-            "Err" => return self.err(args, expected, span),
+            "Ok" if self.builtin_name(name) => return self.ok(args, expected, span),
+            "Err" if self.builtin_name(name) => return self.err(args, expected, span),
             _ => {}
         }
         let Some(def) = self
@@ -564,8 +563,7 @@ impl FnCx<'_, '_> {
                         Some(kind) => self.whole(receiver, kind, object.span),
                         None => receiver,
                     };
-                    let def = self.cx.prelude_def(&format!("__zeru_vec_{name}"));
-                    return self.call_def(def, vec![elem], Some(receiver), args, expected, span);
+                    return self.slice_method(name, elem, receiver, args, expected, span);
                 }
                 self.vec_method(name, elem, receiver, args, name_at, span)
             }
@@ -582,8 +580,7 @@ impl FnCx<'_, '_> {
                     false => TyKind::Slice(elem),
                 };
                 let slice = self.whole(receiver, kind, object.span);
-                let def = self.cx.prelude_def(&format!("__zeru_vec_{name}"));
-                self.call_def(def, vec![elem], Some(slice), args, expected, span)
+                self.slice_method(name, elem, slice, args, expected, span)
             }
             TyKind::SliceMut(elem) => {
                 let slice = self.mk(ExprKind::Read(place), ty, object.span);
@@ -598,8 +595,7 @@ impl FnCx<'_, '_> {
                     },
                     false => slice,
                 };
-                let def = self.cx.prelude_def(&format!("__zeru_vec_{name}"));
-                self.call_def(def, vec![elem], Some(slice), args, expected, span)
+                self.slice_method(name, elem, slice, args, expected, span)
             }
             TyKind::Slice(elem) => {
                 if ty == Types::STR && STR_METHODS.contains(&name) {
@@ -608,8 +604,7 @@ impl FnCx<'_, '_> {
                 }
                 if SLICE_METHODS.contains(&name) {
                     let slice = self.mk(ExprKind::Read(place), ty, object.span);
-                    let def = self.cx.prelude_def(&format!("__zeru_vec_{name}"));
-                    return self.call_def(def, vec![elem], Some(slice), args, expected, span);
+                    return self.slice_method(name, elem, slice, args, expected, span);
                 }
                 self.no_method(ty, name, name_at, span);
                 self.error_expr(span)
@@ -801,7 +796,7 @@ impl FnCx<'_, '_> {
             TyKind::Slice(_) if ty == Types::STR => STR_METHODS
                 .iter()
                 .chain(SLICE_METHODS)
-                .chain(&["len"])
+                .chain(&["len", "is_empty"])
                 .copied()
                 .collect(),
             TyKind::Array(..) | TyKind::SliceMut(_) => SLICE_METHODS
@@ -840,7 +835,7 @@ impl FnCx<'_, '_> {
         let writes = SLICE_MUT_METHODS.contains(&name)
             && matches!(self.cx.types.kind(ty), TyKind::Slice(_))
             && ty != Types::STR;
-        let used = self.statement != span;
+        let used = self.statement != Some(span);
         let sources = self.cx.sources;
         let object = name_at.map(|at| Span::new(span.start, at.start - 1));
         let text = object.map(|at| self.cx.sources.text(at).to_string());
@@ -1003,10 +998,7 @@ impl FnCx<'_, '_> {
                 let wanted = self.unwrap_expected(expected).map(|ty| self.resolve(ty));
                 wanted.filter(|&ty| self.cx.types.is_number(ty))
             }
-            [spec] => {
-                let scope = self.scope.clone();
-                Some(self.cx.resolve_type(spec, &scope, span))
-            }
+            [spec] => Some(self.resolve_type(spec, span)),
             _ => {
                 self.error(
                     "parse takes one type argument, the number type to read",
@@ -1127,9 +1119,8 @@ impl FnCx<'_, '_> {
             );
             return None;
         }
-        let scope = self.scope.clone();
         for spec in written {
-            known.push(self.cx.resolve_type(spec, &scope, span));
+            known.push(self.resolve_type(spec, span));
         }
         (!known.iter().any(|&ty| self.cx.types.is_error(ty))).then_some(known)
     }
@@ -1227,7 +1218,7 @@ impl FnCx<'_, '_> {
             let (params, decl) = self.cx.params_of(def);
             let names: Vec<String> = params[skip..]
                 .iter()
-                .map(|(name, spec, _)| format!("{name}: {}", crate::fmt::ty_text(spec)))
+                .map(|p| format!("{}: {}", p.name, p.ty))
                 .collect();
             let error = self.arity_error(&format!("'{full}'"), wanted, args, span);
             if args.len() < wanted {
@@ -1351,7 +1342,7 @@ impl FnCx<'_, '_> {
         let errors = self.cx.errors.len();
         let value = match &arg.kind {
             ExpressionKind::Closure(closure) => {
-                self.closure(closure, Some((wanted.clone(), ret)), arg.span)
+                self.closure(closure, Some((wanted.clone(), ret)), arg.span, None)
             }
             _ => self.value(arg, None),
         };
@@ -1379,7 +1370,7 @@ impl FnCx<'_, '_> {
         };
         if !fits {
             let callee = self.cx.items.shown(def);
-            let name = self.cx.params_of(def).0[callable.param].0.clone();
+            let name = self.cx.params_of(def).0[callable.param].name.clone();
             let shown: Vec<String> = wanted.iter().map(|&ty| self.ty(ty)).collect();
             let returns = match self.resolve(ret) {
                 ty if ty == Types::VOID => String::new(),
@@ -1440,7 +1431,7 @@ impl FnCx<'_, '_> {
                 });
                 let callee = self.cx.items.shown(def);
                 let (params, decl) = self.cx.params_of(def);
-                let name = |at: usize| params.get(at).map_or("", |(name, ..)| name.as_str());
+                let name = |at: usize| params.get(at).map_or("", |p| p.name.as_str());
                 let want = self.ty(param);
                 let error = self.mismatch(&value, param, arg.span, |want, got| match same {
                     Some((ty, _, other)) => {
@@ -1588,8 +1579,7 @@ impl FnCx<'_, '_> {
         match type_args {
             [] => {}
             [elem] => {
-                let scope = self.scope.clone();
-                let elem = self.cx.resolve_type(elem, &scope, span);
+                let elem = self.resolve_type(elem, span);
                 expected = Some(self.cx.intern_or_error(TyKind::Vec(elem), &[elem]));
             }
             _ => {
@@ -1774,6 +1764,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Expr {
         if values.iter().all(|value| self.plain_print(value.ty)) {
+            self.cx.note_print(newline, &pieces, &values);
             let kind = ExprKind::Print {
                 to,
                 newline,
@@ -1837,6 +1828,7 @@ impl FnCx<'_, '_> {
         values: Vec<Expr>,
         span: Span,
     ) -> Stmt {
+        self.cx.note_print(newline, &pieces, &values);
         let kind = ExprKind::Print {
             to,
             newline,
@@ -2101,6 +2093,7 @@ impl FnCx<'_, '_> {
         if matches!(cond.kind, ExprKind::Bool(false)) {
             self.diverges = true;
         }
+        self.cx.prints.bytes = true;
         let kind = ExprKind::Assert {
             cond: Box::new(cond),
             message,
@@ -2162,10 +2155,16 @@ impl FnCx<'_, '_> {
                     let (place, ty) = self.deref(Place::Temp(Box::new(value)), ty, span);
                     self.mk(ExprKind::Read(place), ty, span)
                 }
-                _ if value.ty == Types::STRING => self.view(value),
                 _ => value,
             };
-            if !self.open(value.ty, value.span) && !self.printable(value.ty) {
+            let mut value = if value.ty == Types::STRING {
+                self.view(value)
+            } else {
+                value
+            };
+            let is_open = self.open(value.ty, value.span);
+            value.ty = self.resolve(value.ty);
+            if !is_open && !self.printable(value.ty) {
                 let shown = self.ty(value.ty);
                 self.error(
                     format!("Cannot {verb} {shown}: {name} takes numbers, bools, text, and lists, tuples, optionals and results of them", verb = name.trim_end_matches("ln").trim_start_matches('e')),
@@ -2332,9 +2331,126 @@ impl FnCx<'_, '_> {
         let wrapped = self.mk(ExprKind::AddressOf(Place::Deref(Box::new(vec))), ty, span);
         Some((wrapped, elem))
     }
+    fn slice_method(
+        &mut self,
+        name: &str,
+        elem: Ty,
+        receiver: Expr,
+        args: &[Expression],
+        expected: Option<Ty>,
+        span: Span,
+    ) -> Expr {
+        let def = self.cx.prelude_def(&format!("__zeru_vec_{name}"));
+        self.call_def(def, vec![elem], Some(receiver), args, expected, span)
+    }
 }
 
-/// The bit methods of an integer.
+/// Parsed `{:spec}`: alignment/fill, zero-pad, width, decimal precision, and
+/// integer radix `(base, uppercase)`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Spec {
+    fill: Option<u8>,
+    align: Option<u8>,
+    zero: bool,
+    width: usize,
+    precision: Option<usize>,
+    radix: Option<(u64, bool)>,
+}
+
+const MAX_PRECISION: usize = 100;
+
+const SPEC_FORM: &str =
+    "A format spec is written as in {:>8}, {:<5}, {:*^7}, {:08.3}, {:.2}, {:x}, {:X}, {:o} or {:b}";
+
+type Pieces = (Vec<Vec<u8>>, Vec<Option<Spec>>);
+
+fn format_pieces(format: &[u8]) -> Result<Pieces, String> {
+    let mut pieces = vec![Vec::new()];
+    let mut specs = Vec::new();
+    let mut bytes = format.iter().copied().peekable();
+    while let Some(byte) = bytes.next() {
+        match (byte, bytes.peek()) {
+            (b'{', Some(b'}')) => {
+                bytes.next();
+                pieces.push(Vec::new());
+                specs.push(None);
+            }
+            (b'{', Some(b':')) => {
+                bytes.next();
+                let mut text = Vec::new();
+                loop {
+                    match bytes.next() {
+                        Some(b'}') => break,
+                        Some(byte) => text.push(byte),
+                        None => return Err(SPEC_FORM.to_string()),
+                    }
+                }
+                specs.push(Some(parse_spec(&text)?));
+                pieces.push(Vec::new());
+            }
+            (b'{', Some(b'{')) | (b'}', Some(b'}')) => {
+                bytes.next();
+                pieces.last_mut().unwrap().push(byte);
+            }
+            (b'{' | b'}', _) => {
+                return Err("A brace in a format is '{}', '{:spec}', '{{' or '}}'".to_string());
+            }
+            _ => pieces.last_mut().unwrap().push(byte),
+        }
+    }
+    Ok((pieces, specs))
+}
+
+fn parse_spec(text: &[u8]) -> Result<Spec, String> {
+    let mut spec = Spec::default();
+    let mut rest = text;
+    let aligns = *b"<>^";
+    match rest {
+        [fill, align, ..] if aligns.contains(align) && fill.is_ascii() => {
+            (spec.fill, spec.align) = (Some(*fill), Some(*align));
+            rest = &rest[2..];
+        }
+        [align, ..] if aligns.contains(align) => {
+            spec.align = Some(*align);
+            rest = &rest[1..];
+        }
+        _ => {}
+    }
+    if let [b'0', more @ ..] = rest {
+        spec.zero = true;
+        rest = more;
+    }
+    let number = |rest: &mut &[u8]| -> Result<Option<usize>, String> {
+        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        let (written, after) = rest.split_at(digits);
+        *rest = after;
+        match written {
+            [] => Ok(None),
+            _ => std::str::from_utf8(written)
+                .unwrap()
+                .parse()
+                .map(Some)
+                .map_err(|_| SPEC_FORM.to_string()),
+        }
+    };
+    spec.width = number(&mut rest)?.unwrap_or(0);
+    if let [b'.', more @ ..] = rest {
+        rest = more;
+        spec.precision = Some(number(&mut rest)?.ok_or(SPEC_FORM)?);
+    }
+    if spec.precision.is_some_and(|p| p > MAX_PRECISION) {
+        return Err(format!("A format writes at most {MAX_PRECISION} decimals"));
+    }
+    spec.radix = match rest {
+        [] => None,
+        [b'x'] => Some((16, false)),
+        [b'X'] => Some((16, true)),
+        [b'o'] => Some((8, false)),
+        [b'b'] => Some((2, false)),
+        _ => return Err(SPEC_FORM.to_string()),
+    };
+    Ok(spec)
+}
 const BIT_METHODS: &[(&str, BitOp)] = &[
     ("count_ones", BitOp::CountOnes),
     ("leading_zeros", BitOp::LeadingZeros),

@@ -1,10 +1,21 @@
 import std.net;
+import std.os;
+
 fn main() {
     const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
-    const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    const addr = listener.local_addr().unwrap();
+    const client = net::TcpStream.connect(addr).unwrap();
     const server = listener.accept().unwrap();
     client.write("hi!").unwrap();
     var got = String.new();
     const n = server.read(&var got, 3).unwrap();
     println("{} {}", n, got);
+
+    const timed = net::TcpStream.connect_timeout(addr, 1000).unwrap();
+    const _accepted = listener.accept().unwrap();
+    timed.set_timeout(30).unwrap();
+    const start = os::Clock.now();
+    var empty = String.new();
+    const err = timed.read(&var empty, 8).unwrap_err();
+    println("{} {}", err == ETIMEDOUT, start.elapsed() >= 20_000_000);
 }

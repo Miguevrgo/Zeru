@@ -32,7 +32,6 @@ enum Part {
     Variant,
 }
 
-/// The return place, written before each `Return`.
 pub const RETURN: Local = Local(0);
 
 /// One function. Local 0 is the return place, the next `arg_count` are the
@@ -42,6 +41,7 @@ pub struct Body {
     pub symbol: String,
     pub span: Span,
     pub arg_count: usize,
+    pub checked: bool,
     method: bool,
     captures: Vec<String>,
     pub locals: Vec<LocalDecl>,
@@ -127,7 +127,6 @@ pub enum TerminatorKind {
     },
 }
 
-/// Why a check panics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panic {
     Abort,
@@ -148,7 +147,7 @@ pub struct Place {
 pub enum Projection {
     Deref,
     Field(u32),
-    Index(Local),
+    Index(Option<Local>),
     Downcast(u32),
 }
 
@@ -247,14 +246,12 @@ impl Place {
         self
     }
 
-    /// The local itself, with nothing projected from it.
     pub fn as_local(&self) -> Option<Local> {
         self.projection.is_empty().then_some(self.local)
     }
 }
 
 impl StatementKind {
-    /// The operands it reads, in order.
     fn operands(&self) -> Vec<&Operand> {
         match self {
             StatementKind::Assign(_, rvalue) => rvalue.operands(),
@@ -478,13 +475,14 @@ impl Program {
                     }
                     stack.push(*inner);
                 }
-                TyKind::Slice(elem) | TyKind::SliceMut(elem)
+                TyKind::Slice(elem) | TyKind::SliceMut(elem) => {
                     if element && owner == *elem
-                        || self.stores(owner, *elem, true, true, &mut Vec::new()) =>
-                {
-                    return true;
+                        || self.stores(owner, *elem, true, true, &mut Vec::new())
+                    {
+                        return true;
+                    }
+                    stack.push(*elem);
                 }
-                TyKind::Slice(_) | TyKind::SliceMut(_) => {}
                 _ => stack.extend(self.parts(ty)),
             }
         }

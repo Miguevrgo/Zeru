@@ -42,8 +42,22 @@ impl Checker<'_> {
                 self.intern_or_error(TyKind::Vec(elem), &[elem])
             }
             TypeSpec::Generic { name, args } => {
+                if let Some(want) = builtin_arity(name) {
+                    self.error(
+                        format!("'{name}' takes {want} type argument(s), got {}", args.len()),
+                        span,
+                    );
+                    return Types::ERROR;
+                }
                 let Some(def) = self.items.lookup_type(scope.module, name) else {
                     if self.foreign_generic(name, span) {
+                        return Types::ERROR;
+                    }
+                    if name == "String"
+                        || scope.generics.iter().any(|g| g == name)
+                        || self.types.primitive(name).is_some()
+                    {
+                        self.error(format!("'{name}' takes no type arguments"), span);
                         return Types::ERROR;
                     }
                     return self.resolve_named(name, scope, span);
@@ -118,6 +132,13 @@ impl Checker<'_> {
                 Some(&arg) => arg,
                 None => self.types.intern(TyKind::Param(at as u32)),
             };
+        }
+        if let Some(want) = builtin_arity(name) {
+            self.error(
+                format!("'{name}' takes {want} type argument(s), got 0"),
+                span,
+            );
+            return Types::ERROR;
         }
         if name == "String" {
             return Types::STRING;
@@ -197,10 +218,9 @@ impl Checker<'_> {
         if args.iter().any(|&arg| self.types.is_error(arg)) {
             return Types::ERROR;
         }
-        if args
-            .iter()
-            .any(|&arg| self.types.closure_sig(arg).is_some())
-        {
+        if args.iter().any(|&arg| {
+            self.types.closure_sig(arg).is_some() || super::closure::holds_closure(&self.types, arg)
+        }) {
             let base = self.items.item(def).name.clone();
             self.error(
                 format!(
@@ -229,6 +249,14 @@ impl Checker<'_> {
             return Types::ERROR;
         }
         self.types.intern(TyKind::Adt(def, args))
+    }
+}
+
+fn builtin_arity(name: &str) -> Option<usize> {
+    match name {
+        "Vec" => Some(1),
+        "Array" => Some(2),
+        _ => None,
     }
 }
 

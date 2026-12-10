@@ -19,6 +19,7 @@ use super::body::FnCx;
 pub(super) struct Var {
     value: Option<Ty>,
     literal: Option<Ty>,
+    defaulted: bool,
     param: String,
     call: String,
     span: Span,
@@ -26,7 +27,7 @@ pub(super) struct Var {
 }
 
 /// A call whose instance waits on variables an enclosing call binds. Until
-/// they are written back it names `FnId(u32::MAX - k)`, `k` its position.
+/// they are written back it carries `FnId::deferred(k)`, `k` its position.
 pub(super) struct DeferredCall {
     def: DefId,
     args: Vec<Ty>,
@@ -39,6 +40,7 @@ impl FnCx<'_, '_> {
         self.vars.push(Var {
             value: None,
             literal: None,
+            defaulted: false,
             param: param.to_string(),
             call: call.to_string(),
             span,
@@ -180,6 +182,10 @@ impl FnCx<'_, '_> {
             return None;
         }
         if var.local {
+            if var.literal == Some(Types::I32) && default == Types::F64 {
+                self.bind(at, Types::I32);
+                return None;
+            }
             return Some(ty);
         }
         if var.literal != Some(Types::F64) {
@@ -202,13 +208,27 @@ impl FnCx<'_, '_> {
         if self.cx.types.has(ty, &|kind| *kind == TyKind::Infer(var)) {
             return false;
         }
-        let counter = self.vars[var as usize].local && self.vars[var as usize].literal.is_some();
-        if counter && self.cx.types.as_int(ty).is_none() && !self.cx.types.is_error(ty) {
+        let literal = self.vars[var as usize]
+            .literal
+            .filter(|_| self.vars[var as usize].local);
+        if let Some(default) = literal
+            && !accepts_literal(&self.cx.types, default, ty)
+            && !self.cx.types.is_error(ty)
+        {
             let TyKind::Infer(other) = *self.cx.types.kind(ty) else {
                 return false;
             };
-            let this = self.cx.types.intern(TyKind::Infer(var));
-            return self.bind(other, this);
+            let other_literal = self.vars[other as usize]
+                .literal
+                .filter(|_| self.vars[other as usize].local);
+            match other_literal {
+                None => {
+                    let this = self.cx.types.intern(TyKind::Infer(var));
+                    return self.bind(other, this);
+                }
+                Some(other_default) if other_default != default => return false,
+                Some(_) => {}
+            }
         }
         self.vars[var as usize].value = Some(ty);
         true
@@ -219,7 +239,7 @@ impl FnCx<'_, '_> {
         let args: Vec<Ty> = args.into_iter().map(|arg| self.resolve(arg)).collect();
         if args.iter().any(|&arg| self.cx.types.contains_var(arg)) {
             self.deferred.push(DeferredCall { def, args, span });
-            return Some(FnId(u32::MAX - (self.deferred.len() as u32 - 1)));
+            return Some(FnId::deferred(self.deferred.len() - 1));
         }
         if self.cx.recursive(def)
             && args.iter().any(|&arg| {
@@ -308,16 +328,25 @@ impl FnCx<'_, '_> {
     /// of each call that waited on one; false if one breaks its bounds.
     fn write_back(&mut self, expr: &mut Expr) -> bool {
         if self.cx.types.contains_var(expr.ty) {
+            let defaulted = match *self.cx.types.kind(expr.ty) {
+                TyKind::Infer(v) => self.vars[v as usize].defaulted,
+                _ => false,
+            };
             let ty = self.resolve(expr.ty);
             match expr.kind {
                 ExprKind::Int(value)
                     if self.cx.types.as_int(ty).is_some() || self.cx.types.is_float(ty) =>
                 {
                     let magnitude = value.unsigned_abs() as u64;
-                    *expr = self.int_literal(magnitude, value < 0, Some(ty), expr.span);
+                    let expected = (!defaulted || ty != Types::I32).then_some(ty);
+                    *expr = self.int_literal(magnitude, value < 0, expected, expr.span);
                 }
                 ExprKind::Float(value) if self.cx.types.is_float(ty) => {
                     *expr = self.float_literal(value, Some(ty), expr.span);
+                }
+                ExprKind::Int(_) if self.literal_default(ty).is_some() => expr.ty = ty,
+                ExprKind::Float(_) if self.literal_default(ty) == Some(Types::F64) => {
+                    expr.ty = ty;
                 }
                 ExprKind::Int(_) | ExprKind::Float(_) => {
                     let (written, shown) =
@@ -332,8 +361,9 @@ impl FnCx<'_, '_> {
         }
         let mut resolved = true;
         if let ExprKind::Call(id, _) = &mut expr.kind
-            && let Some(call) = self.deferred.get((u32::MAX - id.0) as usize)
+            && let Some(index) = id.deferred_index()
         {
+            let call = &self.deferred[index];
             let (def, args, span) = (call.def, call.args.clone(), call.span);
             match self.call_instance(def, args, span) {
                 Some(instance) => *id = instance,
@@ -347,22 +377,28 @@ impl FnCx<'_, '_> {
         resolved
     }
 
-    /// Whether `ty` is a range's counter not yet decided.
-    pub(super) fn open_counter(&self, ty: Ty) -> bool {
+    /// The default type (`i32` or `f64`) of an undecided local literal variable,
+    /// or None if `ty` is not one.
+    pub(super) fn literal_default(&self, ty: Ty) -> Option<Ty> {
         let mut ty = ty;
         while let TyKind::Infer(var) = *self.cx.types.kind(ty) {
             let var = &self.vars[var as usize];
             match var.value {
                 Some(value) => ty = value,
-                None => return var.local && var.literal.is_some(),
+                None => return var.literal.filter(|_| var.local),
             }
         }
-        false
+        None
     }
 
-    /// The type of a read of a range's counter not yet decided, `ty`: the
-    /// integer type `expected` holds, still open when that is a variable too,
-    /// else `i32`. None when `ty` is no such counter.
+    /// Whether `ty` is an undecided local literal variable.
+    pub(super) fn open_counter(&self, ty: Ty) -> bool {
+        self.literal_default(ty).is_some()
+    }
+
+    /// The type of a read of an undecided local literal variable `ty`: the
+    /// compatible numeric type `expected` holds, still open when that is a
+    /// variable too, else its default (`i32` or `f64`).
     pub(super) fn counter(&mut self, ty: Ty, expected: Option<Ty>) -> Option<Ty> {
         let ty = self.resolve(ty);
         let TyKind::Infer(var) = *self.cx.types.kind(ty) else {
@@ -370,11 +406,22 @@ impl FnCx<'_, '_> {
         };
         let Var { local, literal, .. } = self.vars[var as usize];
         let default = literal.filter(|_| local)?;
-        let expected = expected.map(|ty| self.resolve(ty));
+        let expected = expected.map(|ty| {
+            let ty = self.resolve(ty);
+            match *self.cx.types.kind(ty) {
+                TyKind::Optional(inner) | TyKind::Result(inner) => self.resolve(inner),
+                _ => ty,
+            }
+        });
         match expected.map(|ty| self.cx.types.kind(ty).clone()) {
             Some(TyKind::Infer(_)) => return Some(ty),
-            Some(_) if self.cx.types.as_int(expected?).is_some() => self.bind(var, expected?),
-            _ => self.bind(var, default),
+            Some(_) if accepts_literal(&self.cx.types, default, expected?) => {
+                self.bind(var, expected?);
+            }
+            _ => {
+                self.vars[var as usize].defaulted = true;
+                self.bind(var, default);
+            }
         };
         Some(self.resolve(ty))
     }
@@ -398,24 +445,32 @@ impl FnCx<'_, '_> {
     /// Whether `ty` still holds a local variable, which is then reported at
     /// `span` and taken as an error from there on.
     pub(super) fn open(&mut self, ty: Ty, span: Span) -> bool {
-        let ty = self.resolve(ty);
-        let Some(var) = (0..self.vars.len() as u32).find(|&var| {
-            self.vars[var as usize].local
-                && self.cx.types.has(ty, &|kind| *kind == TyKind::Infer(var))
-        }) else {
-            return false;
-        };
-        if let Some(default) = self.vars[var as usize].literal {
-            return !self.bind(var, default);
+        loop {
+            let ty = self.resolve(ty);
+            let Some(var) = (0..self.vars.len() as u32).find(|&var| {
+                self.vars[var as usize].local
+                    && self.cx.types.has(ty, &|kind| *kind == TyKind::Infer(var))
+            }) else {
+                return false;
+            };
+            if let Some(default) = self.vars[var as usize].literal {
+                self.vars[var as usize].defaulted = true;
+                if !self.bind(var, default) {
+                    return true;
+                }
+                continue;
+            }
+            let call = self.vars[var as usize].call.clone();
+            self.bind(var, Types::ERROR);
+            self.error(
+                format!(
+                    "Cannot tell what this is yet: nothing before it says what the {call} holds"
+                ),
+                span,
+            )
+            .help(name_it(&call, "add to it before this"));
+            return true;
         }
-        let call = self.vars[var as usize].call.clone();
-        self.bind(var, Types::ERROR);
-        self.error(
-            format!("Cannot tell what this is yet: nothing before it says what the {call} holds"),
-            span,
-        )
-        .help(name_it(&call, "add to it before this"));
-        true
     }
 
     /// At the end of a body, the types its `var x = T.new()` variables were
@@ -430,6 +485,7 @@ impl FnCx<'_, '_> {
                 (self.vars[var].literal, self.cx.types.kind(ty))
                 && self.vars[var].local
             {
+                self.vars[open as usize].defaulted = true;
                 self.bind(open, default);
             }
         }
@@ -451,7 +507,7 @@ impl FnCx<'_, '_> {
                     .help(name_it(&call, "add to it later in this function"));
             }
         }
-        if quiet || !reported.is_empty() {
+        if !reported.is_empty() {
             return;
         }
         block.for_each_expr(&mut |expr| {
@@ -462,6 +518,13 @@ impl FnCx<'_, '_> {
             self.locals[at].ty = ty;
             self.cx.note_types_in(ty, self.declared[at]);
         }
+    }
+}
+
+fn accepts_literal(types: &Types, default: Ty, ty: Ty) -> bool {
+    match default {
+        Types::F64 => types.is_float(ty),
+        _ => types.as_int(ty).is_some(),
     }
 }
 

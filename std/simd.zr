@@ -47,63 +47,246 @@ pub const LANES_32: usize = BYTES / 4;
 pub const LANES_64: usize = BYTES / 8;
 
 // Returns the first lanes of `values` as a vector.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const values = Vec[7; simd::LANES_32];
+// const v: Array<i32, simd::LANES_32> = simd::load(values[..]);
+// println("{}", v[0]); // 7
+// ```
 pub fn load<T, V>(values: &[T]) V {}
 
 // Writes `lanes` over the first elements of `out`.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// var out = Vec[0; simd::LANES_32];
+// const v: Array<i32, simd::LANES_32> = [5; simd::LANES_32];
+// simd::store(&var out[..], v);
+// println("{}", out[0]); // 5
+// ```
 pub fn store<T, V>(out: &var [T], lanes: V) {}
 
 // Returns the sums, lane by lane.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [2; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [3; simd::LANES_32];
+// println("{}", simd::add(a, b)[0]); // 5
+// ```
 pub fn add<V>(a: V, b: V) V {}
 
 // Returns the differences, lane by lane.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [9; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [4; simd::LANES_32];
+// println("{}", simd::sub(a, b)[0]); // 5
+// ```
 pub fn sub<V>(a: V, b: V) V {}
 
 // Returns the products, lane by lane; for integers, their low bits.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [3; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [4; simd::LANES_32];
+// println("{}", simd::mul(a, b)[0]); // 12
+// ```
 pub fn mul<V>(a: V, b: V) V {}
 
 // Returns the smaller of each pair of lanes: that of `a` where it is less than
 // that of `b`, else that of `b`, so a float NaN or a tie of 0.0 and -0.0
 // gives `b`'s.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [7; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [3; simd::LANES_32];
+// println("{}", simd::min(a, b)[0]); // 3
+// ```
 pub fn min<V>(a: V, b: V) V {}
 
 // Returns the larger of each pair of lanes: that of `a` where it is greater than
 // that of `b`, else that of `b`, so a float NaN or a tie of 0.0 and -0.0
 // gives `b`'s.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [7; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [3; simd::LANES_32];
+// println("{}", simd::max(a, b)[0]); // 7
+// ```
 pub fn max<V>(a: V, b: V) V {}
 
 // Returns the bits set in both, for integer lanes.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<u32, simd::LANES_32> = [0b1100; simd::LANES_32];
+// const b: Array<u32, simd::LANES_32> = [0b1010; simd::LANES_32];
+// println("{:b}", simd::and(a, b)[0]); // 1000
+// ```
 pub fn and<V>(a: V, b: V) V {}
 
 // Returns the bits set in either, for integer lanes.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<u32, simd::LANES_32> = [0b1100; simd::LANES_32];
+// const b: Array<u32, simd::LANES_32> = [0b1010; simd::LANES_32];
+// println("{:b}", simd::or(a, b)[0]); // 1110
+// ```
 pub fn or<V>(a: V, b: V) V {}
 
 // Returns the bits set in one only, for integer lanes.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<u32, simd::LANES_32> = [0b1100; simd::LANES_32];
+// const b: Array<u32, simd::LANES_32> = [0b1010; simd::LANES_32];
+// println("{:b}", simd::xor(a, b)[0]); // 110
+// ```
 pub fn xor<V>(a: V, b: V) V {}
 
 // Returns each integer lane shifted left by `amount`.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<u32, simd::LANES_32> = [3; simd::LANES_32];
+// println("{}", simd::shl(a, 2)[0]); // 12
+// ```
 pub fn shl<V, N>(lanes: V, amount: N) V {}
 
 // Returns each integer lane shifted right by `amount`, keeping the sign of
 // a signed one.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [-8; simd::LANES_32];
+// println("{}", simd::shr(a, 1)[0]); // -4
+// ```
 pub fn shr<V, N>(lanes: V, amount: N) V {}
 
 // Returns a mask: each lane all ones where the lanes are equal, else zero,
 // as signed integers of the lanes' width.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [4; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [4; simd::LANES_32];
+// const mask: Array<i32, simd::LANES_32> = simd::eq(a, b);
+// println("{}", mask[0]); // -1
+// ```
 pub fn eq<V, M>(a: V, b: V) M {}
 
 // Returns a mask of where a lane of `a` is less than that of `b`.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [1; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [5; simd::LANES_32];
+// const mask: Array<i32, simd::LANES_32> = simd::lt(a, b);
+// println("{}", mask[0]); // -1
+// ```
 pub fn lt<V, M>(a: V, b: V) M {}
 
 // Returns a mask of where a lane of `a` is greater than that of `b`.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [5; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [1; simd::LANES_32];
+// const mask: Array<i32, simd::LANES_32> = simd::gt(a, b);
+// println("{}", mask[0]); // -1
+// ```
 pub fn gt<V, M>(a: V, b: V) M {}
 
 // Returns the lane of `a` where `mask` is not zero, else that of `b`. The
 // mask holds signed integers of the lanes' width, as `eq`, `lt` and `gt` give.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i32, simd::LANES_32> = [10; simd::LANES_32];
+// const b: Array<i32, simd::LANES_32> = [20; simd::LANES_32];
+// const mask: Array<i32, simd::LANES_32> = simd::lt(a, b);
+// println("{}", simd::select(mask, a, b)[0]); // 10
+// ```
 pub fn select<M, V>(mask: M, a: V, b: V) V {}
 
 // Returns the sum of the lanes; for integers, wrapping around.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const v: Array<i32, simd::LANES_32> = [2; simd::LANES_32];
+// println("{}", simd::sum(v) == 2 * simd::LANES_32 as i32); // true
+// ```
 pub fn sum<V, T>(lanes: V) T {}
 
 // Returns, from two vectors of i16, the vector of i32 whose lane `i` is
 // `a[2i] * b[2i] + a[2i + 1] * b[2i + 1]`.
+//
+// # Examples
+//
+// ```zeru
+// import std.simd;
+//
+// const a: Array<i16, simd::LANES_16> = [3; simd::LANES_16];
+// const b: Array<i16, simd::LANES_16> = [4; simd::LANES_16];
+// const out: Array<i32, simd::LANES_32> = simd::madd(a, b);
+// println("{}", out[0]); // 24
+// ```
 pub fn madd<V, W>(a: V, b: V) W {}

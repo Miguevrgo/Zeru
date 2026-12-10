@@ -160,13 +160,20 @@ fn run_compiler(args: Cli) -> Result<(), CompileError> {
 /// The passes recurse along the syntax tree, so they run on a thread whose
 /// stack fits a deep one: memory is only taken as it is used.
 fn main() {
-    let compiler = std::thread::Builder::new().stack_size(1 << 30).spawn(|| {
-        if let Err(err) = run_compiler(Cli::parse()) {
+    let args = Cli::parse();
+    let needs_stack = !matches!(args.command, Commands::Clean | Commands::Update { .. });
+    let run = move || {
+        if let Err(err) = run_compiler(args) {
             let (red, reset) = errors::paint(RED);
             eprintln!("{red}[-] Error: {err}{reset}");
             std::process::exit(1);
         }
-    });
+    };
+    if !needs_stack {
+        run();
+        return;
+    }
+    let compiler = std::thread::Builder::new().stack_size(1 << 30).spawn(run);
     if !compiler.is_ok_and(|thread| thread.join().is_ok()) {
         eprintln!(
             "internal compiler error: a bug in Zeru stopped it; please report it with the file it compiled"

@@ -237,12 +237,31 @@ pub struct Clock {
     ns: u64,
 
     // Returns this moment.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.os;
+    //
+    // const start = os::Clock.now();
+    // println("{}", start.elapsed() < 1_000_000_000); // true
+    // ```
     pub fn now() Clock {
         const time = clock(1);
         return Clock { ns: (time[0] * 1000000000 + time[1]) as u64 };
     }
 
     // Returns the nanoseconds since this moment.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.os;
+    //
+    // const start = os::Clock.now();
+    // os::sleep(1);
+    // println("{}", start.elapsed() >= 1_000_000); // true
+    // ```
     pub fn elapsed(self) u64 {
         return Clock.now().ns - self.ns;
     }
@@ -265,23 +284,59 @@ pub fn time() i64 {
 }
 
 // Returns the id of this process.
+//
+// # Examples
+//
+// ```zeru
+// import std.os;
+//
+// println("{}", os::pid() > 0); // true
+// ```
 pub fn pid() u32 {
     return syscall1(SYS_GETPID, 0) as u32;
 }
 
 // Returns the id of the process that started this one.
+//
+// # Examples
+//
+// ```zeru
+// import std.os;
+//
+// println("{}", os::parent_pid() > 0); // true
+// ```
 pub fn parent_pid() u32 {
     return syscall1(SYS_GETPPID, 0) as u32;
 }
 
 // Returns the id of the user running the program, 0 for root.
+//
+// # Examples
+//
+// ```zeru
+// import std.os;
+//
+// println("{}", !format("{}", os::uid()).is_empty()); // true
+// ```
 pub fn uid() u32 {
     return syscall1(SYS_GETUID, 0) as u32;
 }
 
 // Returns the id of the group running the program.
+//
+// # Examples
+//
+// ```zeru
+// import std.os;
+//
+// println("{}", !format("{}", os::gid()).is_empty()); // true
+// ```
 pub fn gid() u32 {
     return syscall1(SYS_GETGID, 0) as u32;
+}
+
+fn __zeru_stdin() *fs::File {
+    return 0 as *fs::File;
 }
 
 // Returns the program's standard input, to read a line or a part at a time.
@@ -303,10 +358,6 @@ pub fn gid() u32 {
 // }
 // println("{}", lines); // 0
 // ```
-fn __zeru_stdin() *fs::File {
-    return 0 as *fs::File;
-}
-
 pub fn stdin() &var fs::File {
     return &var *__zeru_stdin();
 }
@@ -533,24 +584,55 @@ pub fn output(program: str, args: Vec<str>) Output! {
         PollFd { fd: err.fd as i32, events: POLLIN, revents: 0 },
     ];
     var open = 2;
+    var failed: i32 = 0;
     while open > 0 {
         const r = syscall3(SYS_POLL, (&var polls[0]) as i64, 2, -1);
         if r == -EINTR {
             continue;
         }
-        sys_result(r)!;
-        if polls[0].fd >= 0 && polls[0].revents != 0 && out.read(&var result.stdout, 65536)! == 0 {
-            polls[0].fd = -1;
-            open -= 1;
+        if r < 0 {
+            failed = -r as i32;
+            break;
         }
-        if polls[1].fd >= 0 && polls[1].revents != 0 && err.read(&var result.stderr, 65536)! == 0 {
-            polls[1].fd = -1;
-            open -= 1;
+        if polls[0].fd >= 0 && polls[0].revents != 0 {
+            const got = out.read(&var result.stdout, 65536);
+            if got.is_err() {
+                if got.unwrap_err() as i64 == EINTR {
+                    continue;
+                }
+                failed = got.unwrap_err();
+                break;
+            }
+            if got.unwrap() == 0 {
+                polls[0].fd = -1;
+                open -= 1;
+            }
+        }
+        if polls[1].fd >= 0 && polls[1].revents != 0 {
+            const got = err.read(&var result.stderr, 65536);
+            if got.is_err() {
+                if got.unwrap_err() as i64 == EINTR {
+                    continue;
+                }
+                failed = got.unwrap_err();
+                break;
+            }
+            if got.unwrap() == 0 {
+                polls[1].fd = -1;
+                open -= 1;
+            }
         }
         polls[0].revents = 0;
         polls[1].revents = 0;
     }
-    result.code = wait(pid)!;
+    {
+        const _pipes = (out, err);
+    }
+    const status = wait(pid);
+    if failed != 0 {
+        return Err(failed);
+    }
+    result.code = status!;
     return result;
 }
 

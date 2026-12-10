@@ -1,7 +1,7 @@
 use crate::{
     ast::{
         AsmOperand, Closure, ClosureBody, Expression, ExpressionKind, MatchArm, Names, PRIMITIVES,
-        Pattern, PatternKind, Program, Statement, StatementKind, TraitMethod, TypeParameter,
+        Param, Pattern, PatternKind, Program, Statement, StatementKind, TraitMethod, TypeParameter,
         TypeSpec,
     },
     errors::{Span, ZeruError},
@@ -12,6 +12,18 @@ use crate::{
 /// Tokens replaced while parsing, so a rewind can put them back: where,
 /// the ones taken out, and how many went in.
 type Rewrite = (usize, Vec<(Token, Span)>, usize);
+
+struct Checkpoint {
+    pos: usize,
+    errors: usize,
+    panic_mode: bool,
+    depth: usize,
+    brackets: usize,
+    rewrites: usize,
+    opens: Vec<Span>,
+    parens: usize,
+    reserved: usize,
+}
 
 /// A recursive descent parser over the whole token list of a file. Each
 /// `parse_*` starts on the first token of what it reads and stops after its
@@ -34,7 +46,6 @@ pub struct Parser {
     rewrites: Vec<Rewrite>,
     opens: Vec<Span>,
     line_firsts: Vec<(usize, usize)>,
-    misaligned: Option<Span>,
     reserved: Vec<String>,
     arm_blocks: Vec<usize>,
     pub comments: Vec<Span>,
@@ -42,8 +53,7 @@ pub struct Parser {
     pub parens: Vec<Span>,
 }
 
-/// How deep code may nest: deeper code is an
-/// error, not a stack overflow in the parser or a later pass.
+/// Limit on recursive parser nesting (blocks, types, prefix/call/grouping).
 const MAX_NESTING: usize = 256;
 
 /// What may follow a `match` in statement position and continue it as an
@@ -90,7 +100,6 @@ impl Parser {
             rewrites: Vec::new(),
             opens: Vec::new(),
             line_firsts: std::mem::take(&mut lexer.line_firsts),
-            misaligned: None,
             reserved: Vec::new(),
             arm_blocks: Vec::new(),
             comments: lexer.comments,
@@ -121,27 +130,16 @@ impl Parser {
         tokens.iter().any(|t| self.at(t))
     }
 
-    fn bump(&mut self) -> Token {
-        let token = self.peek().clone();
-        match token {
-            Token::Eof => return token,
+    fn bump(&mut self) {
+        match self.peek() {
+            Token::Eof => return,
             Token::LBrace => {
                 self.depth += 1;
                 self.opens.push(self.span());
             }
             Token::RBrace => {
                 self.depth = self.depth.saturating_sub(1);
-                let open = self.opens.pop();
-                let close = self.span().start;
-                let firsts = &self.line_firsts;
-                let indent = |at: usize| firsts[firsts.partition_point(|&(o, _)| o <= at) - 1].1;
-                if let Some(open) = open
-                    && self.misaligned.is_none()
-                    && firsts.binary_search_by_key(&close, |&(o, _)| o).is_ok()
-                    && indent(close) < indent(open.start)
-                {
-                    self.misaligned = Some(open);
-                }
+                self.opens.pop();
             }
             Token::LBracket => self.brackets += 1,
             Token::RBracket => self.brackets = self.brackets.saturating_sub(1),
@@ -149,7 +147,29 @@ impl Parser {
         }
         self.pos += 1;
         self.report_illegal();
-        token
+    }
+
+    fn misaligned(&self) -> Option<Span> {
+        let firsts = &self.line_firsts;
+        let indent = |at: usize| firsts[firsts.partition_point(|&(o, _)| o <= at) - 1].1;
+        let mut opens = Vec::new();
+        for (token, span) in &self.tokens[..self.pos] {
+            match token {
+                Token::LBrace => opens.push(*span),
+                Token::RBrace => {
+                    if let Some(open) = opens.pop()
+                        && firsts
+                            .binary_search_by_key(&span.start, |&(o, _)| o)
+                            .is_ok()
+                        && indent(span.start) < indent(open.start)
+                    {
+                        return Some(open);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     fn report_illegal(&mut self) {
@@ -186,7 +206,7 @@ impl Parser {
         let before = self.prev_span();
         match (token, &found) {
             (Token::RBrace, Token::Eof) => {
-                let open = self.misaligned.or(self.opens.last().copied());
+                let open = self.misaligned().or(self.opens.last().copied());
                 let error = self.error("Expected '}', found the end of the file", self.span())?;
                 if let Some(open) = open {
                     error.note("this '{' is never closed", open);
@@ -356,9 +376,9 @@ impl Parser {
                 return;
             }
             blamed = false;
-            if self.bump() == Token::Semicolon
-                && self.depth == depth
-                && (self.brackets <= brackets || !self.at_repeat_count())
+            let semi = self.at(&Token::Semicolon);
+            self.bump();
+            if semi && self.depth == depth && (self.brackets <= brackets || !self.at_repeat_count())
             {
                 return;
             }
@@ -381,8 +401,9 @@ impl Parser {
                 return;
             }
             blamed = false;
-            let token = self.bump();
-            if self.depth == 0 && matches!(token, Token::RBrace | Token::Semicolon) {
+            let ends = matches!(self.peek(), Token::RBrace | Token::Semicolon);
+            self.bump();
+            if self.depth == 0 && ends {
                 return;
             }
         }
@@ -628,9 +649,7 @@ impl Parser {
                     .iter()
                     .zip(&types)
                     .map(|(part, ty)| match part {
-                        Names::One(name, None) => {
-                            Some(format!("{name}: {}", crate::fmt::ty_text(ty)))
-                        }
+                        Names::One(name, None) => Some(format!("{name}: {ty}")),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>(),
@@ -695,7 +714,11 @@ impl Parser {
                     let returns = match p.at_any(&[
                         Token::Comma,
                         Token::RParen,
+                        Token::RBracket,
                         Token::Gt,
+                        Token::ShiftRight,
+                        Token::Geq,
+                        Token::BitRShiftEq,
                         Token::Semicolon,
                         Token::Assign,
                         Token::LBrace,
@@ -922,15 +945,22 @@ impl Parser {
         })
     }
 
-    fn parse_parameter(&mut self) -> Option<(String, TypeSpec, bool)> {
-        let is_mut = self.eat(&Token::Var);
+    fn parse_parameter(&mut self) -> Option<Param> {
+        let mutable = self.eat(&Token::Var);
         if self.eat(&Token::SelfTok) {
-            let self_type = TypeSpec::Named("self".to_string());
-            return Some(("self".to_string(), self_type, is_mut));
+            return Some(Param {
+                name: "self".to_string(),
+                ty: TypeSpec::Named("self".to_string()),
+                mutable,
+            });
         }
         let name = self.identifier("parameter name")?;
         self.expect(&Token::Colon)?;
-        Some((name, self.parse_type()?, is_mut))
+        Some(Param {
+            name,
+            ty: self.parse_type()?,
+            mutable,
+        })
     }
 
     fn parse_if_statement(&mut self) -> Option<Statement> {
@@ -1013,7 +1043,8 @@ impl Parser {
 
         let mut iterable = self.parse_condition()?;
         if self.at_any(&[Token::DotDot, Token::DotDotEq]) {
-            let inclusive = self.bump() == Token::DotDotEq;
+            let inclusive = self.at(&Token::DotDotEq);
+            self.bump();
             let end = self.parse_condition()?;
             let span = iterable.span.merge(end.span);
             let kind = ExpressionKind::Range {
@@ -1235,25 +1266,32 @@ impl Parser {
     }
 
     /// Where parsing is, to try one reading and [`Self::rewind`] if it fails.
-    fn checkpoint(&self) -> [usize; 6] {
-        [
-            self.pos,
-            self.errors.len(),
-            usize::from(self.panic_mode),
-            self.depth,
-            self.brackets,
-            self.rewrites.len(),
-        ]
+    fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            pos: self.pos,
+            errors: self.errors.len(),
+            panic_mode: self.panic_mode,
+            depth: self.depth,
+            brackets: self.brackets,
+            rewrites: self.rewrites.len(),
+            opens: self.opens.clone(),
+            parens: self.parens.len(),
+            reserved: self.reserved.len(),
+        }
     }
 
-    fn rewind(&mut self, [pos, errors, panic_mode, depth, brackets, rewrites]: [usize; 6]) {
-        for (at, removed, inserted) in self.rewrites.drain(rewrites..).rev() {
+    fn rewind(&mut self, saved: Checkpoint) {
+        for (at, removed, inserted) in self.rewrites.drain(saved.rewrites..).rev() {
             self.tokens.splice(at..at + inserted, removed);
         }
-        (self.pos, self.panic_mode, self.depth, self.brackets) =
-            (pos, panic_mode == 1, depth, brackets);
-        self.opens.truncate(depth);
-        self.errors.truncate(errors);
+        self.pos = saved.pos;
+        self.panic_mode = saved.panic_mode;
+        self.depth = saved.depth;
+        self.brackets = saved.brackets;
+        self.opens = saved.opens;
+        self.errors.truncate(saved.errors);
+        self.parens.truncate(saved.parens);
+        self.reserved.truncate(saved.reserved);
     }
 
     /// Read the condition of a construct whose body follows in braces.
@@ -1344,7 +1382,7 @@ impl Parser {
                 .last()
                 .is_none_or(|e| e.span.end < self.span().start)
         {
-            let (at, open) = (self.span(), self.misaligned.unwrap_or(open));
+            let (at, open) = (self.span(), self.misaligned().unwrap_or(open));
             if let Some(error) = self.error("Expected '}', found the end of the file", at) {
                 error
                     .note("this '{' is never closed", open)
@@ -1412,13 +1450,13 @@ impl Parser {
                 Token::Semicolon | Token::RParen | Token::RBrace | Token::Comma
             )
         };
-        match (self.peek().clone(), self.ahead(1).clone()) {
+        match (self.peek(), self.ahead(1)) {
             (Token::Identifier(word), next)
-                if (word == "and" || word == "or") && starts_operand(&next) =>
+                if (word == "and" || word == "or") && starts_operand(next) =>
             {
-                let (written, with) = match word.as_str() {
-                    "and" => ("&&", Token::And),
-                    _ => ("||", Token::Or),
+                let (word, written, with) = match word.as_str() {
+                    "and" => ("and", "&&", Token::And),
+                    _ => ("or", "||", Token::Or),
                 };
                 let message = format!("Zeru writes '{word}' as {written}");
                 self.slip(
@@ -1462,11 +1500,10 @@ impl Parser {
                 );
             }
             (Token::Plus, Token::Plus) | (Token::Minus, Token::Minus) if ends(self.ahead(2)) => {
-                let (written, with) = match self.peek() {
-                    Token::Plus => ("+=", Token::PlusEq),
-                    _ => ("-=", Token::MinusEq),
+                let (doubled, written, with) = match self.peek() {
+                    Token::Plus => ("++", "+=", Token::PlusEq),
+                    _ => ("--", "-=", Token::MinusEq),
                 };
-                let doubled = &written[..1].repeat(2);
                 let message = format!("Zeru has no {doubled}; write {written} 1");
                 let fix = format!(" {written} 1");
                 self.slip(
@@ -1498,7 +1535,8 @@ impl Parser {
             }
         }
         let start = self.span();
-        if let Some(word) = self.reserved_name()
+        if !self.reserved.is_empty()
+            && let Some(word) = self.reserved_name()
             && self.reserved.contains(&word)
         {
             self.bump();
@@ -1868,7 +1906,8 @@ impl Parser {
         build: impl FnOnce(Token, Box<Expression>) -> ExpressionKind,
     ) -> Option<Expression> {
         let start = self.span();
-        let operator = self.bump();
+        let operator = self.peek().clone();
+        self.bump();
         let operand = self.parse_expression(Precedence::Prefix)?;
         Some(self.expression(build(operator, Box::new(operand)), start))
     }
@@ -1887,7 +1926,8 @@ impl Parser {
 
     fn parse_infix_expression(&mut self, left: Expression) -> Option<Expression> {
         let start = left.span;
-        let operator = self.bump();
+        let operator = self.peek().clone();
+        self.bump();
         let left = Box::new(left);
 
         let kind = match operator {
@@ -1901,7 +1941,8 @@ impl Parser {
                 };
                 let start = bound(self)?;
                 if self.at_any(&ends[..2]) {
-                    let inclusive = self.bump() == Token::DotDotEq;
+                    let inclusive = self.at(&Token::DotDotEq);
+                    self.bump();
                     let end = bound(self)?;
                     if inclusive && end.is_none() {
                         return self.error_here("'..=' takes the last element it includes");
@@ -2063,27 +2104,27 @@ impl Parser {
                 true => Some(p.parse_type()?),
                 false => None,
             };
-            Some((name, ty, mutable))
+            Some(Param { name, ty, mutable })
         })?;
         let saved = self.checkpoint();
-        let return_type = match self.at(&Token::LBrace) {
+        let mut return_type = match self.at(&Token::LBrace) {
             true => None,
             false => self.parse_type().filter(|_| self.at(&Token::LBrace)),
         };
-        if return_type.is_none() {
-            self.rewind(saved);
-        }
         let literal = return_type.is_some()
             && matches!(self.ahead(1), Token::Identifier(_))
             && *self.ahead(2) == Token::Colon;
-        let body = match self.at(&Token::LBrace) && !literal {
+        let body = match (return_type.is_some() || saved.pos == self.pos)
+            && self.at(&Token::LBrace)
+            && !literal
+        {
             true => ClosureBody::Block(self.parse_block_statement()?),
             false => {
                 self.rewind(saved);
                 let body = self.parse_expression(Precedence::Lowest)?;
                 if literal {
-                    let name = match &return_type {
-                        Some(TypeSpec::Named(name)) => name.clone(),
+                    let name = match return_type.take() {
+                        Some(TypeSpec::Named(name)) => name,
                         _ => "S".to_string(),
                     };
                     if let Some(error) = self.error(
@@ -2093,6 +2134,7 @@ impl Parser {
                         error.help(format!("write it as fn(..) ({name} {{ .. }})"));
                     }
                 }
+                return_type = None;
                 ClosureBody::Expression(Box::new(body))
             }
         };

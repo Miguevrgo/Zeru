@@ -1,0 +1,11 @@
+status: exit 0
+-- stdout
+true true true true true
+true true true true true
+false false false true false false
+[[], [1, 2], [1, 2, 3], [2, 1]]
+[[1, 2], [1, 5], [2, 0]]
+10 20
+3 0 1 2
+true false
+[1] [1, 2] [1, 3]

@@ -45,10 +45,11 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
                     self.variant_field_ptr(address, ty, chosen, at)
                 }
                 (Projection::Field(at), None) => self.field_ptr(address, ty, at),
-                (Projection::Index(index), _) => {
+                (Projection::Index(Some(index)), _) => {
                     let index = self.read(&Place::local(index)).imm().into_int_value();
                     self.element_ptr(address, ty, index)
                 }
+                (Projection::Index(None), _) => unreachable!("any-index is borrowck only"),
                 (Projection::Downcast(_), _) => address,
             };
             ty = self.program.project_ty(ty, projection, &mut variant);
@@ -150,7 +151,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             .unwrap();
         let data = unsafe {
             self.builder
-                .build_gep(self.context.i8_type(), table, &[at], "")
+                .build_in_bounds_gep(self.context.i8_type(), table, &[at], "")
                 .unwrap()
         };
         let len = self.usize_type().const_int(1, false);

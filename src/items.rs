@@ -75,7 +75,7 @@ struct Module {
     name: Option<String>,
     std: bool,
     scope: HashMap<(Namespace, String), DefId>,
-    imported: HashMap<String, (ModuleId, String)>,
+    imported: HashMap<String, ModuleId>,
     modules: HashMap<String, ModuleId>,
 }
 
@@ -266,8 +266,8 @@ impl<'a> Items<'a> {
                     self.errors.push(error);
                     continue;
                 }
-                if let Some((other, _)) = self.modules[module.0 as usize].imported.get(symbol) {
-                    let other = self.module_name(*other).unwrap_or_default();
+                if let Some(&other) = self.modules[module.0 as usize].imported.get(symbol) {
+                    let other = self.module_name(other).unwrap_or_default();
                     self.errors.push(ZeruError::semantic(
                         format!("'{symbol}' is already imported from '{other}'"),
                         statement.span,
@@ -282,7 +282,7 @@ impl<'a> Items<'a> {
                 self.errors.extend(private);
                 self.modules[module.0 as usize]
                     .imported
-                    .insert(symbol.clone(), (target, symbol.clone()));
+                    .insert(symbol.clone(), target);
             }
         }
     }
@@ -291,7 +291,6 @@ impl<'a> Items<'a> {
         &self.items[def.0 as usize]
     }
 
-    /// Whether `def` is declared in the standard library.
     pub fn is_std(&self, def: DefId) -> bool {
         self.std_module(self.item(def).module)
     }
@@ -369,9 +368,9 @@ impl<'a> Items<'a> {
         if let Some(def) = in_module(from, path) {
             return Some(def);
         }
-        if let Some((module, name)) = here.imported.get(path) {
+        if let Some(&module) = here.imported.get(path) {
             self.used.borrow_mut().insert((from, path.to_string()));
-            return in_module(*module, name);
+            return in_module(module, path);
         }
         in_module(ModuleId::PRELUDE, path).filter(|&def| self.visible(def, from))
     }
@@ -386,6 +385,14 @@ impl<'a> Items<'a> {
             .find(|name| name.rsplit('.').next() == Some(short))
     }
 
+    pub fn std_def(&self, module: &str, name: &str) -> Option<DefId> {
+        let id = self.modules.iter().enumerate().find_map(|(i, m)| {
+            let id = ModuleId(i as u32);
+            (m.std && self.module_name(id) == Some(module)).then_some(id)
+        })?;
+        self.lookup_value(id, name)
+    }
+
     /// The last part of the name of `def`'s module when it is one of std's,
     /// as "simd".
     pub fn std_module_of(&self, def: DefId) -> Option<&str> {
@@ -394,12 +401,10 @@ impl<'a> Items<'a> {
             .filter(|_| self.modules[module.0 as usize].std)
     }
 
-    /// Whether a name `module` imported as `name` was looked up.
     pub fn import_used(&self, module: ModuleId, name: &str) -> bool {
         self.used.borrow().contains(&(module, name.to_string()))
     }
 
-    /// The module code in `from` imports as `name`.
     pub fn imported_module(&self, from: ModuleId, name: &str) -> Option<ModuleId> {
         self.modules[from.0 as usize].modules.get(name).copied()
     }

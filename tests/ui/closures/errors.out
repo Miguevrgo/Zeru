@@ -9,10 +9,19 @@ Error: A fn(..) type is written only as a function's parameter
     │
     │ Help: a closure is passed as an argument or kept in a variable, never returned or kept inside another value
 ────╯
-Error: A closure outside a call's arguments has its body in braces, as a function does
-    ╭─[ tests/ui/closures/errors.zr:21:26 ]
+Error: A fn(..) type is written only as a function's parameter
+    ╭─[ tests/ui/closures/errors.zr:16:1 ]
     │
- 21 │     var siguiente = fn() k + 1;
+ 16 │ fn slice_fn(xs: &[fn(i32)]) {}
+    │ ─────────────┬─────────────
+    │              ╰─────────────── A fn(..) type is written only as a function's parameter
+    │
+    │ Help: a closure is passed as an argument or kept in a variable, never returned or kept inside another value
+────╯
+Error: A closure outside a call's arguments has its body in braces, as a function does
+    ╭─[ tests/ui/closures/errors.zr:22:26 ]
+    │
+ 22 │     var siguiente = fn() k + 1;
     │                          ──┬──
     │                            ╰──── A closure outside a call's arguments has its body in braces, as a function does
     │
@@ -20,86 +29,86 @@ Error: A closure outside a call's arguments has its body in braces, as a functio
     │           var siguiente = fn() i32 { return k + 1; };
 ────╯
 Error: A closure cannot be kept inside Vec<fn(i32) i32>
-    ╭─[ tests/ui/closures/errors.zr:22:5 ]
+    ╭─[ tests/ui/closures/errors.zr:23:5 ]
     │
- 22 │     var lista = Vec[inc];
+ 23 │     var lista = Vec[inc];
     │     ──────────┬──────────
     │               ╰──────────── A closure cannot be kept inside Vec<fn(i32) i32>
     │
     │ Help: keep each closure in a variable of its own, or pass it as an argument
 ────╯
 Error: A closure cannot be kept inside a Holder
-    ╭─[ tests/ui/closures/errors.zr:23:16 ]
+    ╭─[ tests/ui/closures/errors.zr:24:16 ]
     │
- 23 │     var caja = Holder { value: inc };
+ 24 │     var caja = Holder { value: inc };
     │                ──────────┬──────────
     │                          ╰──────────── A closure cannot be kept inside a Holder
     │
     │ Help: keep each closure in a variable of its own, or pass it as an argument
 ────╯
 Error: This closure takes 2 parameters, but it is given 1 value
-    ╭─[ tests/ui/closures/errors.zr:24:25 ]
+    ╭─[ tests/ui/closures/errors.zr:25:25 ]
     │
- 24 │     println("{}", apply(fn(x, y) x, 1));
+ 25 │     println("{}", apply(fn(x, y) x, 1));
     │                         ─────┬────
     │                              ╰────── This closure takes 2 parameters, but it is given 1 value
 ────╯
 Error: 'apply' takes 'f' as fn(i32) i32, but this is fn(bool) bool
-    ╭─[ tests/ui/closures/errors.zr:25:25 ]
+    ╭─[ tests/ui/closures/errors.zr:26:25 ]
     │
- 25 │     println("{}", apply(fn(x: bool) x, 1));
+ 26 │     println("{}", apply(fn(x: bool) x, 1));
     │                         ──────┬──────
     │                               ╰──────── this is fn(bool) bool
 ────╯
 Error: 'apply' takes 'f' as fn(i32) i32, but this is i32
-    ╭─[ tests/ui/closures/errors.zr:26:25 ]
+    ╭─[ tests/ui/closures/errors.zr:27:25 ]
     │
- 26 │     println("{}", apply(5, 1));
+ 27 │     println("{}", apply(5, 1));
     │                         ┬
     │                         ╰── this is i32
 ────╯
 Error: 'id' is generic, so it is not a value
-    ╭─[ tests/ui/closures/errors.zr:27:25 ]
+    ╭─[ tests/ui/closures/errors.zr:28:25 ]
     │
- 27 │     println("{}", apply(id, 1));
+ 28 │     println("{}", apply(id, 1));
     │                         ─┬
     │                          ╰── 'id' is generic, so it is not a value
     │
     │ Help: call it inside a closure, as in fn(x) id(x)
 ────╯
 Error: This closure takes 1 argument, but 2 were given
-    ╭─[ tests/ui/closures/errors.zr:28:19 ]
+    ╭─[ tests/ui/closures/errors.zr:29:19 ]
     │
- 28 │     println("{}", inc(1, 2));
+ 29 │     println("{}", inc(1, 2));
     │                   ────┬────
     │                       ╰────── This closure takes 1 argument, but 2 were given
 ────╯
 Error: Cannot tell the type of 'x' here
-    ╭─[ tests/ui/closures/errors.zr:29:15 ]
+    ╭─[ tests/ui/closures/errors.zr:30:15 ]
     │
- 29 │ ╭─▶     var sin = fn(x) {
+ 30 │ ╭─▶     var sin = fn(x) {
     ┆ ┆
- 31 │ ├─▶     };
+ 32 │ ├─▶     };
     │ │
     │ ╰──────────── Cannot tell the type of 'x' here
     │
     │     Help: write it, as in x: i32
 ────╯
 Error: A closure cannot return a closure
-    ╭─[ tests/ui/closures/errors.zr:32:19 ]
+    ╭─[ tests/ui/closures/errors.zr:33:19 ]
     │
- 32 │ ╭─▶     var fabrica = fn() {
+ 33 │ ╭─▶     var fabrica = fn() {
     ┆ ┆
- 36 │ ├─▶     };
+ 37 │ ├─▶     };
     │ │
     │ ╰──────────── A closure cannot return a closure
     │
     │     Help: a closure only borrows what it uses, so it never outlives where it is made
 ────╯
 Error: Cannot move 'v' out of the code around this closure
-    ╭─[ tests/ui/closures/errors.zr:39:22 ]
+    ╭─[ tests/ui/closures/errors.zr:40:22 ]
     │
- 39 │         var robado = v;
+ 40 │         var robado = v;
     │                      ┬
     │                      ╰── the closure only borrows it
     │
@@ -107,9 +116,9 @@ Error: Cannot move 'v' out of the code around this closure
     │           var robado = v.copy();
 ────╯
 Error: Cannot change 'k', which is declared with const
-    ╭─[ tests/ui/closures/errors.zr:42:9 ]
+    ╭─[ tests/ui/closures/errors.zr:43:9 ]
     │
- 42 │         k += 1;
+ 43 │         k += 1;
     │         ───┬──
     │            ╰──── Cannot change 'k', which is declared with const
     │
@@ -117,9 +126,9 @@ Error: Cannot change 'k', which is declared with const
     │           var k = 1;
 ────╯
 Error: Cannot move 'w', which is borrowed
-    ╭─[ tests/ui/closures/errors.zr:45:32 ]
+    ╭─[ tests/ui/closures/errors.zr:46:32 ]
     │
- 45 │     var same = words.map(fn(w) w);
+ 46 │     var same = words.map(fn(w) w);
     │                                ┬
     │                                ╰── it only views a value owned elsewhere, which keeps it
     │
@@ -127,54 +136,54 @@ Error: Cannot move 'w', which is borrowed
     │           var same = words.map(fn(w) w.copy());
 ────╯
 Error: 'keep' takes a String to keep, but a closure only borrows what it is given
-    ╭─[ tests/ui/closures/errors.zr:46:26 ]
+    ╭─[ tests/ui/closures/errors.zr:47:26 ]
     │
- 46 │     var lens = words.map(keep);
+ 47 │     var lens = words.map(keep);
     │                          ──┬─
     │                            ╰─── 'keep' takes a String to keep, but a closure only borrows what it is given
     │
     │ Help: call it inside a closure, as in fn(x) keep(x.copy())
 ────╯
 Error: 't' cannot be var: a closure only borrows what it is given
-    ╭─[ tests/ui/closures/errors.zr:47:23 ]
+    ╭─[ tests/ui/closures/errors.zr:48:23 ]
     │
- 47 │     var grow = fn(var t: String) {
+ 48 │     var grow = fn(var t: String) {
     │                       ┬
     │                       ╰── 't' cannot be var: a closure only borrows what it is given
     │
     │ Help: change a copy of it, as in var own = t.copy();
 ────╯
 Error: Cannot change 'w': a closure only borrows what it is given
-    ╭─[ tests/ui/closures/errors.zr:51:9 ]
+    ╭─[ tests/ui/closures/errors.zr:52:9 ]
     │
- 51 │         w.extend("!");
+ 52 │         w.extend("!");
     │         ──────┬──────
     │               ╰──────── Cannot change 'w': a closure only borrows what it is given
     │
     │ Help: change a copy of it, as in var own = w.copy();
 ────╯
 Error: This closure returns nothing, but 'Vec.map' keeps what it returns
-    ╭─[ tests/ui/closures/errors.zr:54:29 ]
+    ╭─[ tests/ui/closures/errors.zr:55:29 ]
     │
- 54 │ ╭─▶     var nothing = words.map(fn(w) {
+ 55 │ ╭─▶     var nothing = words.map(fn(w) {
     ┆ ┆
- 56 │ ├─▶     });
+ 57 │ ├─▶     });
     │ │
     │ ╰───────────── This closure returns nothing, but 'Vec.map' keeps what it returns
     │
     │     Help: return a value from it, or run it on each element with a for loop
 ────╯
 Error: This closure takes 2 parameters, but it is given 1 value
-    ╭─[ tests/ui/closures/errors.zr:57:26 ]
+    ╭─[ tests/ui/closures/errors.zr:58:26 ]
     │
- 57 │     var pair = words.map(fn(a, b) a);
+ 58 │     var pair = words.map(fn(a, b) a);
     │                          ─────┬────
     │                               ╰────── This closure takes 2 parameters, but it is given 1 value
 ────╯
 Error: This closure must return bool, but this value is usize
-    ╭─[ tests/ui/closures/errors.zr:58:35 ]
+    ╭─[ tests/ui/closures/errors.zr:59:35 ]
     │
- 58 │     var lens = words.filter(fn(w) w.len());
+ 59 │     var lens = words.filter(fn(w) w.len());
     │                                   ───┬───
     │                                      ╰───── this is usize
     │
@@ -182,37 +191,55 @@ Error: This closure must return bool, but this value is usize
     │           var lens = words.filter(fn(w) w.len() != 0);
 ────╯
 Error: Each closure is a type of its own, so the branches of an if cannot give two
-    ╭─[ tests/ui/closures/errors.zr:59:56 ]
+    ╭─[ tests/ui/closures/errors.zr:60:56 ]
     │
- 59 │     var either = if words.len() > 0 { fn() {} } else { fn() {} };
+ 60 │     var either = if words.len() > 0 { fn() {} } else { fn() {} };
     │                                                        ───┬───
     │                                                           ╰───── Each closure is a type of its own, so the branches of an if cannot give two
     │
     │ Help: call the closure each branch needs inside that branch
 ────╯
 Error: A closure cannot call itself, and 'again' is this one
-    ╭─[ tests/ui/closures/errors.zr:61:16 ]
+    ╭─[ tests/ui/closures/errors.zr:62:16 ]
     │
- 61 │         return again(n - 1);
+ 62 │         return again(n - 1);
     │                ──────┬─────
     │                      ╰─────── A closure cannot call itself, and 'again' is this one
     │
     │ Help: write a named function to call itself
 ────╯
 Error: 'plain' is i32, not a function
-    ╭─[ tests/ui/closures/errors.zr:64:5 ]
+    ╭─[ tests/ui/closures/errors.zr:65:5 ]
     │
- 64 │     plain(1);
+ 65 │     plain(1);
     │     ──┬──
     │       ╰──── 'plain' is i32, not a function
 ────╯
 Error: A fn(..) type is written only as a function's parameter
-    ╭─[ tests/ui/closures/errors.zr:65:5 ]
+    ╭─[ tests/ui/closures/errors.zr:66:5 ]
     │
- 65 │     var maybe: fn()? = None;
+ 66 │     var maybe: fn()? = None;
     │     ────────────┬───────────
     │                 ╰───────────── A fn(..) type is written only as a function's parameter
     │
     │ Help: a closure is passed as an argument or kept in a variable, never returned or kept inside another value
+────╯
+Error: Closure declares parameter 'x' twice
+    ╭─[ tests/ui/closures/errors.zr:68:18 ]
+    │
+ 68 │ ╭─▶     const _dup = fn(x: i32, x: i32) i32 {
+    ┆ ┆
+ 70 │ ├─▶     };
+    │ │
+    │ ╰──────────── Closure declares parameter 'x' twice
+────╯
+Error: A closure cannot be kept inside a Holder
+    ╭─[ tests/ui/closures/errors.zr:71:20 ]
+    │
+ 71 │     const _boxed = Holder { value: (inc, 1) };
+    │                    ─────────────┬────────────
+    │                                 ╰────────────── A closure cannot be kept inside a Holder
+    │
+    │ Help: keep each closure in a variable of its own, or pass it as an argument
 ────╯
 [-] Error: aborting due to previous error

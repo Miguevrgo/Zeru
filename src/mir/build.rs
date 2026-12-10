@@ -68,6 +68,14 @@ struct LoopScope {
     temps: usize,
 }
 
+struct ArmEntry<'a> {
+    body: BlockId,
+    start: BlockId,
+    take: bool,
+    locals: Vec<(Local, bool)>,
+    alternatives: Vec<(&'a [Test], BlockId)>,
+}
+
 /// One function's MIR being built. `scopes` holds the locals each open
 /// scope ends and whether it drops each; `temps` the temporaries of the
 /// statements being built and whether each is dropped as they end.
@@ -83,6 +91,7 @@ struct Builder<'a> {
     views: Vec<Option<Place>>,
     scopes: Vec<Vec<(Local, bool)>>,
     temps: Vec<(Local, bool)>,
+    promote: Vec<*const Expr>,
     loops: Vec<LoopScope>,
     span: Span,
 }
@@ -111,6 +120,7 @@ impl<'a> Builder<'a> {
             views: vec![None; count],
             scopes: vec![Vec::new()],
             temps: Vec::new(),
+            promote: Vec::new(),
             loops: Vec::new(),
             span: function.span,
         }
@@ -155,6 +165,7 @@ impl<'a> Builder<'a> {
             symbol: function.symbol.clone(),
             span: function.span,
             arg_count: function.params.len(),
+            checked: self.checks,
             method: function.method,
             captures: function.captures.clone(),
             locals: self.locals,
@@ -386,20 +397,12 @@ impl<'a> Builder<'a> {
             StmtKind::Let(local, value) => {
                 let mir = self.declare(*local);
                 let mark = self.temps.len();
+                let saved = replace(&mut self.promote, value.borrowed_temps());
                 self.expr_into(Some(Place::local(mir)), value);
+                self.promote = saved;
                 if self.function.locals[local.0 as usize].name.is_empty() {
                     let kept = self.temps.split_off(mark);
                     self.scopes.last_mut().unwrap().extend(kept);
-                }
-                for ty in value.borrowed_temps() {
-                    let made = &self.temps[mark..];
-                    if let Some(at) = made
-                        .iter()
-                        .rposition(|t| self.locals[t.0.0 as usize].ty == ty)
-                    {
-                        let kept = self.temps.remove(mark + at);
-                        self.scopes.last_mut().unwrap().push(kept);
-                    }
                 }
                 self.own(mir);
             }
@@ -575,8 +578,9 @@ impl<'a> Builder<'a> {
                 .expect("only an array, a Vec or a slice is walked");
             let pointer = self.program.types.intern(TyKind::Ref(elem));
             let len = self.held(Types::USIZE, Rvalue::Len(seq.clone()));
-            let at = self.local(pointer, Some("for".to_string()));
-            let element = seq.project(Projection::Index(count));
+            let at = self.local(pointer, None);
+            self.locals[at.0 as usize].looped = true;
+            let element = seq.project(Projection::Index(Some(count)));
             self.assign(Place::local(at), Rvalue::AddressOf(element));
             walking.push((walk, len, at));
         }
@@ -718,7 +722,7 @@ impl<'a> Builder<'a> {
                 }
                 let at = self.index(index);
                 self.check_index(&base, &Operand::Copy(Place::local(at)), BinOp::Lt);
-                base.project(Projection::Index(at))
+                base.project(Projection::Index(Some(at)))
             }
             tir::Place::Deref(pointer) => {
                 let ty = pointer.ty;
@@ -734,9 +738,21 @@ impl<'a> Builder<'a> {
                 Place::local(pointer).project(Projection::Deref)
             }
             tir::Place::Temp(value) => {
+                let promote = self
+                    .promote
+                    .iter()
+                    .position(|&p| std::ptr::eq(p, value.as_ref()))
+                    .map(|i| self.promote.swap_remove(i))
+                    .is_some();
                 let temp = self.as_temp(value);
-                if self.temps.last() != Some(&(temp, true)) {
-                    self.temps.push((temp, false));
+                let entry = match self.temps.last() == Some(&(temp, true)) {
+                    true if promote => self.temps.pop().unwrap(),
+                    true => return Place::local(temp),
+                    false => (temp, false),
+                };
+                match promote {
+                    true => self.scopes.last_mut().unwrap().push(entry),
+                    false => self.temps.push(entry),
                 }
                 Place::local(temp)
             }
@@ -789,36 +805,174 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// How the tuples or structs at `left` and `right` order, -1, 0 or 1:
-    /// the first part that differs decides. A float part with NaN gives 2,
-    /// so that only `!=` and none of `== < <=` holds.
-    fn tuple_order(&mut self, left: Place, right: Place, ty: Ty) -> Operand {
-        let parts = self
-            .parts_of(ty)
-            .expect("only tuples and structs are compared part by part");
-        let mut order = constant(0, Types::I32);
-        for (at, part) in parts.into_iter().enumerate() {
-            let field = Projection::Field(at as u32);
-            let (l, r) = (left.clone().project(field), right.clone().project(field));
-            let this = self.part_order(l, r, part);
-            let undecided = self.binary(BinOp::Eq, order.clone(), constant(0, Types::I32));
-            let undecided = self.number(undecided);
-            let counted = self.arithmetic(BinOp::MulWrap, undecided, this);
-            order = self.arithmetic(BinOp::AddWrap, order, counted);
+    /// Whether `ty` compares element by element in MIR (tuples, structs,
+    /// arrays, and Vecs).
+    fn is_compound_cmp(&self, ty: Ty) -> bool {
+        self.parts_of(ty).is_some()
+            || matches!(self.types().kind(ty), TyKind::Array(..) | TyKind::Vec(..))
+    }
+
+    /// Address `expr` as a place for read-only compound comparisons, borrowing
+    /// owning places without copying them.
+    fn operand_place(&mut self, expr: &Expr) -> Place {
+        match &expr.kind {
+            ExprKind::Read(place) if self.program.needs_drop(expr.ty) => {
+                let place = self.as_place(place);
+                let ptr_ty = self.program.types.intern(TyKind::Ref(expr.ty));
+                let ptr = self.held(ptr_ty, Rvalue::AddressOf(place));
+                Place::local(ptr).project(Projection::Deref)
+            }
+            _ => Place::local(self.as_temp(expr)),
         }
-        order
+    }
+
+    /// Whether the values at `l` and `r`, of type `ty`, are equal,
+    /// short-circuiting on the first differing part or length mismatch.
+    fn part_eq(&mut self, l: Place, r: Place, ty: Ty) -> Operand {
+        if ty == Types::STR || ty == Types::STRING {
+            let len_l = self.computed(Types::USIZE, Rvalue::Len(l.clone()));
+            let len_r = self.computed(Types::USIZE, Rvalue::Len(r.clone()));
+            let same_len = self.binary(BinOp::Eq, len_l, len_r);
+            let res = self.temp(Types::BOOL);
+            self.assign(Place::local(res), Rvalue::Use(same_len.clone()));
+            let (check, done) = (self.new_block(), self.new_block());
+            self.switch(same_len, vec![(0, done)], check);
+            self.current = Some(check);
+            let runtime = &self.program.runtime;
+            let (on_str, on_string) = (runtime.str_cmp, runtime.string_cmp);
+            let order = self.text_call(on_str, on_string, vec![l, r], ty, Types::I32);
+            let eq = self.binary(BinOp::Eq, order, constant(0, Types::I32));
+            self.assign(Place::local(res), Rvalue::Use(eq));
+            self.terminate(TerminatorKind::Goto(done));
+            self.current = Some(done);
+            return Operand::Copy(Place::local(res));
+        }
+        if let Some(parts) = self.parts_of(ty) {
+            if parts.is_empty() {
+                return constant(1, Types::BOOL);
+            }
+            let res = self.temp(Types::BOOL);
+            let done = self.new_block();
+            let last = parts.len() - 1;
+            for (at, part) in parts.into_iter().enumerate() {
+                let field = Projection::Field(at as u32);
+                let eq = self.part_eq(l.clone().project(field), r.clone().project(field), part);
+                self.assign(Place::local(res), Rvalue::Use(eq.clone()));
+                if at < last {
+                    let next = self.new_block();
+                    self.switch(eq, vec![(0, done)], next);
+                    self.current = Some(next);
+                }
+            }
+            self.terminate(TerminatorKind::Goto(done));
+            self.current = Some(done);
+            return Operand::Copy(Place::local(res));
+        }
+        if let TyKind::Array(elem, len) = *self.types().kind(ty) {
+            return self.seq_eq(l, r, elem, constant(i128::from(len), Types::USIZE));
+        }
+        if let TyKind::Vec(elem) = *self.types().kind(ty) {
+            let len_l = self.computed(Types::USIZE, Rvalue::Len(l.clone()));
+            let len_r = self.computed(Types::USIZE, Rvalue::Len(r.clone()));
+            let same_len = self.binary(BinOp::Eq, len_l.clone(), len_r);
+            let res = self.temp(Types::BOOL);
+            self.assign(Place::local(res), Rvalue::Use(same_len.clone()));
+            let (check, done) = (self.new_block(), self.new_block());
+            self.switch(same_len, vec![(0, done)], check);
+            self.current = Some(check);
+            let eq = self.seq_eq(l, r, elem, len_l);
+            self.assign(Place::local(res), Rvalue::Use(eq));
+            self.terminate(TerminatorKind::Goto(done));
+            self.current = Some(done);
+            return Operand::Copy(Place::local(res));
+        }
+        self.binary(BinOp::Eq, Operand::Copy(l), Operand::Copy(r))
+    }
+
+    /// Element-by-element equality over `0..len`, short-circuiting on `false`.
+    fn seq_eq(&mut self, l: Place, r: Place, elem: Ty, len: Operand) -> Operand {
+        let i = self.temp(Types::USIZE);
+        let res = self.temp(Types::BOOL);
+        self.assign(Place::local(i), Rvalue::Use(constant(0, Types::USIZE)));
+        self.assign(Place::local(res), Rvalue::Use(constant(1, Types::BOOL)));
+        let (cond_bb, body_bb, done_bb) = (self.new_block(), self.new_block(), self.new_block());
+        self.terminate(TerminatorKind::Goto(cond_bb));
+        self.current = Some(cond_bb);
+        let more = self.binary(BinOp::Lt, Operand::Copy(Place::local(i)), len);
+        self.switch(more, vec![(0, done_bb)], body_bb);
+        self.current = Some(body_bb);
+        let idx = Projection::Index(Some(i));
+        let eq = self.part_eq(l.project(idx), r.project(idx), elem);
+        self.assign(Place::local(res), Rvalue::Use(eq.clone()));
+        let step_bb = self.new_block();
+        self.switch(eq, vec![(0, done_bb)], step_bb);
+        self.current = Some(step_bb);
+        let next = self.computed(
+            Types::USIZE,
+            unchecked(
+                BinOp::AddWrap,
+                Operand::Copy(Place::local(i)),
+                constant(1, Types::USIZE),
+            ),
+        );
+        self.assign(Place::local(i), Rvalue::Use(next));
+        self.terminate(TerminatorKind::Goto(cond_bb));
+        self.current = Some(done_bb);
+        Operand::Copy(Place::local(res))
     }
 
     /// How the parts at `l` and `r`, of type `ty`, order: -1, 0 or 1, or 2
-    /// for floats that do not order.
+    /// for floats that do not order. Short-circuits on the first differing part.
     fn part_order(&mut self, l: Place, r: Place, ty: Ty) -> Operand {
-        if self.parts_of(ty).is_some() {
-            return self.tuple_order(l, r, ty);
-        }
         if ty == Types::STR || ty == Types::STRING {
             let runtime = &self.program.runtime;
             let (on_str, on_string) = (runtime.str_cmp, runtime.string_cmp);
             return self.text_call(on_str, on_string, vec![l, r], ty, Types::I32);
+        }
+        if let Some(parts) = self.parts_of(ty) {
+            if parts.is_empty() {
+                return constant(0, Types::I32);
+            }
+            let res = self.temp(Types::I32);
+            let done = self.new_block();
+            let last = parts.len() - 1;
+            for (at, part) in parts.into_iter().enumerate() {
+                let field = Projection::Field(at as u32);
+                let this =
+                    self.part_order(l.clone().project(field), r.clone().project(field), part);
+                self.assign(Place::local(res), Rvalue::Use(this.clone()));
+                if at < last {
+                    let next = self.new_block();
+                    self.switch(this, vec![(0, next)], done);
+                    self.current = Some(next);
+                }
+            }
+            self.terminate(TerminatorKind::Goto(done));
+            self.current = Some(done);
+            return Operand::Copy(Place::local(res));
+        }
+        if let TyKind::Array(elem, len) = *self.types().kind(ty) {
+            return self.seq_order(l, r, elem, constant(i128::from(len), Types::USIZE), None);
+        }
+        if let TyKind::Vec(elem) = *self.types().kind(ty) {
+            let len_l = self.computed(Types::USIZE, Rvalue::Len(l.clone()));
+            let len_r = self.computed(Types::USIZE, Rvalue::Len(r.clone()));
+            let min_len = self.temp(Types::USIZE);
+            self.assign(Place::local(min_len), Rvalue::Use(len_l.clone()));
+            let shorter = self.binary(BinOp::Lt, len_r.clone(), len_l.clone());
+            let (use_r, after_min) = (self.new_block(), self.new_block());
+            self.switch(shorter, vec![(0, after_min)], use_r);
+            self.current = Some(use_r);
+            self.assign(Place::local(min_len), Rvalue::Use(len_r.clone()));
+            self.terminate(TerminatorKind::Goto(after_min));
+            self.current = Some(after_min);
+            return self.seq_order(
+                l,
+                r,
+                elem,
+                Operand::Copy(Place::local(min_len)),
+                Some((len_l, len_r)),
+            );
         }
         let (l, r) = (Operand::Copy(l), Operand::Copy(r));
         let greater = self.binary(BinOp::Gt, l.clone(), r.clone());
@@ -834,6 +988,59 @@ impl<'a> Builder<'a> {
         let unordered = self.arithmetic(BinOp::SubWrap, differ, decided);
         let twice = self.arithmetic(BinOp::AddWrap, unordered.clone(), unordered);
         self.arithmetic(BinOp::AddWrap, order, twice)
+    }
+
+    /// Lexicographic ordering over `0..limit`, then comparing `lengths` if given.
+    fn seq_order(
+        &mut self,
+        l: Place,
+        r: Place,
+        elem: Ty,
+        limit: Operand,
+        lengths: Option<(Operand, Operand)>,
+    ) -> Operand {
+        let i = self.temp(Types::USIZE);
+        let res = self.temp(Types::I32);
+        self.assign(Place::local(i), Rvalue::Use(constant(0, Types::USIZE)));
+        self.assign(Place::local(res), Rvalue::Use(constant(0, Types::I32)));
+        let (cond_bb, body_bb, after_bb, done_bb) = (
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+        );
+        self.terminate(TerminatorKind::Goto(cond_bb));
+        self.current = Some(cond_bb);
+        let more = self.binary(BinOp::Lt, Operand::Copy(Place::local(i)), limit);
+        self.switch(more, vec![(0, after_bb)], body_bb);
+        self.current = Some(body_bb);
+        let idx = Projection::Index(Some(i));
+        let this = self.part_order(l.project(idx), r.project(idx), elem);
+        self.assign(Place::local(res), Rvalue::Use(this.clone()));
+        let step_bb = self.new_block();
+        self.switch(this, vec![(0, step_bb)], done_bb);
+        self.current = Some(step_bb);
+        let next = self.computed(
+            Types::USIZE,
+            unchecked(
+                BinOp::AddWrap,
+                Operand::Copy(Place::local(i)),
+                constant(1, Types::USIZE),
+            ),
+        );
+        self.assign(Place::local(i), Rvalue::Use(next));
+        self.terminate(TerminatorKind::Goto(cond_bb));
+        self.current = Some(after_bb);
+        if let Some((len_l, len_r)) = lengths {
+            let greater = self.binary(BinOp::Gt, len_l.clone(), len_r.clone());
+            let less = self.binary(BinOp::Lt, len_l, len_r);
+            let (greater, less) = (self.number(greater), self.number(less));
+            let cmp = self.arithmetic(BinOp::SubWrap, greater, less);
+            self.assign(Place::local(res), Rvalue::Use(cmp));
+        }
+        self.terminate(TerminatorKind::Goto(done_bb));
+        self.current = Some(done_bb);
+        Operand::Copy(Place::local(res))
     }
 
     /// The bool `flag` as an `i32`, 1 or 0.
@@ -852,29 +1059,89 @@ impl<'a> Builder<'a> {
     }
 
     /// The bits a hash map hashes for the key at `key`: the key as a `u64`,
-    /// or for a tuple or struct the bits of its parts mixed in turn.
+    /// or for a tuple, struct, array or Vec the bits of its parts mixed in turn.
     fn hash_bits(&mut self, key: Place, ty: Ty) -> Operand {
         if ty == Types::STR || ty == Types::STRING {
             let runtime = &self.program.runtime;
             let (on_str, on_string) = (runtime.str_hash, runtime.string_hash);
             return self.text_call(on_str, on_string, vec![key], ty, Types::U64);
         }
-        let Some(parts) = self.parts_of(ty) else {
-            let cast = Rvalue::Cast {
-                value: Operand::Copy(key),
-                to: Types::U64,
-                checked: false,
-            };
-            return self.computed(Types::U64, cast);
-        };
-        let mut bits = constant(0, Types::U64);
-        for (at, part) in parts.into_iter().enumerate() {
-            let part_bits = self.hash_bits(key.clone().project(Projection::Field(at as u32)), part);
-            let prime = constant(0x100000001b3, Types::U64);
-            let mixed = self.computed(Types::U64, unchecked(BinOp::MulWrap, bits, prime));
-            bits = self.computed(Types::U64, unchecked(BinOp::BitXor, mixed, part_bits));
+        if let Some(parts) = self.parts_of(ty) {
+            let mut bits = constant(0, Types::U64);
+            for (at, part) in parts.into_iter().enumerate() {
+                let part_bits =
+                    self.hash_bits(key.clone().project(Projection::Field(at as u32)), part);
+                bits = self.mix_hash(bits, part_bits);
+            }
+            return bits;
         }
-        bits
+        match *self.types().kind(ty) {
+            TyKind::Array(elem, len) => {
+                self.seq_hash(key, elem, constant(i128::from(len), Types::USIZE), false)
+            }
+            TyKind::Vec(elem) => {
+                let len = self.computed(Types::USIZE, Rvalue::Len(key.clone()));
+                self.seq_hash(key, elem, len, true)
+            }
+            _ => {
+                let cast = Rvalue::Cast {
+                    value: Operand::Copy(key),
+                    to: Types::U64,
+                    checked: false,
+                };
+                self.computed(Types::U64, cast)
+            }
+        }
+    }
+
+    fn mix_hash(&mut self, bits: Operand, part_bits: Operand) -> Operand {
+        let prime = constant(0x100000001b3, Types::U64);
+        let mixed = self.computed(Types::U64, unchecked(BinOp::MulWrap, bits, prime));
+        self.computed(Types::U64, unchecked(BinOp::BitXor, mixed, part_bits))
+    }
+
+    /// FNV-1a hash over `0..len` elements of `key`, mixing `len` for Vecs.
+    fn seq_hash(&mut self, key: Place, elem: Ty, len: Operand, mix_len: bool) -> Operand {
+        let basis = constant(0xcbf29ce484222325u64 as i128, Types::U64);
+        let init = match mix_len {
+            true => {
+                let len_u64 = self.computed(
+                    Types::U64,
+                    Rvalue::Cast {
+                        value: len.clone(),
+                        to: Types::U64,
+                        checked: false,
+                    },
+                );
+                self.mix_hash(basis, len_u64)
+            }
+            false => basis,
+        };
+        let bits = self.temp(Types::U64);
+        let i = self.temp(Types::USIZE);
+        self.assign(Place::local(bits), Rvalue::Use(init));
+        self.assign(Place::local(i), Rvalue::Use(constant(0, Types::USIZE)));
+        let (cond_bb, body_bb, done_bb) = (self.new_block(), self.new_block(), self.new_block());
+        self.terminate(TerminatorKind::Goto(cond_bb));
+        self.current = Some(cond_bb);
+        let more = self.binary(BinOp::Lt, Operand::Copy(Place::local(i)), len);
+        self.switch(more, vec![(0, done_bb)], body_bb);
+        self.current = Some(body_bb);
+        let part_bits = self.hash_bits(key.project(Projection::Index(Some(i))), elem);
+        let mixed = self.mix_hash(Operand::Copy(Place::local(bits)), part_bits);
+        self.assign(Place::local(bits), Rvalue::Use(mixed));
+        let next = self.computed(
+            Types::USIZE,
+            unchecked(
+                BinOp::AddWrap,
+                Operand::Copy(Place::local(i)),
+                constant(1, Types::USIZE),
+            ),
+        );
+        self.assign(Place::local(i), Rvalue::Use(next));
+        self.terminate(TerminatorKind::Goto(cond_bb));
+        self.current = Some(done_bb);
+        Operand::Copy(Place::local(bits))
     }
 
     /// The result, of type `result`, of `on_str` given the texts at
@@ -1019,15 +1286,21 @@ impl<'a> Builder<'a> {
                     _ => Rvalue::Unary(*op, operand),
                 }
             }
-            ExprKind::Binary(op, left, right) if self.parts_of(left.ty).is_some() => {
-                let (l, r) = (self.as_temp(left), self.as_temp(right));
-                let (op, l, r) = match op {
-                    BinOp::Gt => (BinOp::Lt, r, l),
-                    BinOp::Ge => (BinOp::Le, r, l),
-                    _ => (*op, l, r),
-                };
-                let order = self.tuple_order(Place::local(l), Place::local(r), left.ty);
-                unchecked(op, order, constant(0, Types::I32))
+            ExprKind::Binary(op, left, right) if self.is_compound_cmp(left.ty) => {
+                let (l, r) = (self.operand_place(left), self.operand_place(right));
+                match op {
+                    BinOp::Eq => Rvalue::Use(self.part_eq(l, r, left.ty)),
+                    BinOp::Ne => Rvalue::Unary(UnOp::Not, self.part_eq(l, r, left.ty)),
+                    _ => {
+                        let (op, l, r) = match op {
+                            BinOp::Gt => (BinOp::Lt, r, l),
+                            BinOp::Ge => (BinOp::Le, r, l),
+                            _ => (*op, l, r),
+                        };
+                        let order = self.part_order(l, r, left.ty);
+                        unchecked(op, order, constant(0, Types::I32))
+                    }
+                }
             }
             ExprKind::Binary(op, left, right) => Rvalue::Binary {
                 op: *op,
@@ -1178,7 +1451,7 @@ impl<'a> Builder<'a> {
             dest,
             target,
         });
-        if function == self.program.runtime.exit {
+        if Some(function) == self.program.runtime.exit {
             self.terminate(TerminatorKind::Unreachable);
         }
     }
@@ -1271,7 +1544,7 @@ impl<'a> Builder<'a> {
                         .iter()
                         .any(|tests| tests.len() != 1 || tests[0].low != tests[0].high)
             });
-        let mut entries = Vec::new();
+        let mut entries: Vec<ArmEntry> = Vec::new();
         for arm in arms {
             let body = self.new_block();
             let start = match arm.guard {
@@ -1303,7 +1576,13 @@ impl<'a> Builder<'a> {
                 false => (tests, self.new_block()),
             })
             .collect();
-            entries.push((body, start, take, locals, alternatives));
+            entries.push(ArmEntry {
+                body,
+                start,
+                take,
+                locals,
+                alternatives,
+            });
         }
         let tests: Vec<BlockId> = match chained {
             true => arms
@@ -1315,9 +1594,9 @@ impl<'a> Builder<'a> {
         };
         if chained {
             self.goto(tests[0]);
-            for (at, (_, _, _, _, alternatives)) in entries.iter().enumerate() {
+            for (at, entry) in entries.iter().enumerate() {
                 self.current = Some(tests[at]);
-                for &(checks, entry) in alternatives {
+                for &(checks, target) in &entry.alternatives {
                     let next = self.new_block();
                     for (count, test) in checks.iter().enumerate() {
                         let &(_, tag, tag_ty) = tags
@@ -1339,14 +1618,14 @@ impl<'a> Builder<'a> {
                             }
                         };
                         let pass = match count + 1 == checks.len() {
-                            true => entry,
+                            true => target,
                             false => self.new_block(),
                         };
                         self.switch(inside, vec![(0, next)], pass);
                         self.current = Some(pass);
                     }
                     if checks.is_empty() {
-                        self.goto(entry);
+                        self.goto(target);
                     }
                     self.current = Some(next);
                 }
@@ -1355,11 +1634,11 @@ impl<'a> Builder<'a> {
         } else {
             let mut targets = Vec::new();
             let mut otherwise = unmatched;
-            for (_, _, _, _, alternatives) in &entries {
-                for &(checks, entry) in alternatives {
+            for entry in &entries {
+                for &(checks, target) in &entry.alternatives {
                     match checks.first() {
-                        Some(test) => targets.push((test.low, entry)),
-                        None => otherwise = entry,
+                        Some(test) => targets.push((test.low, target)),
+                        None => otherwise = target,
                     }
                 }
             }
@@ -1369,8 +1648,19 @@ impl<'a> Builder<'a> {
             );
             self.switch(tag, targets, otherwise);
         }
-        for (at_arm, (arm, (body, start, take, locals, alternatives))) in
-            arms.iter().zip(entries).enumerate()
+        for (
+            at_arm,
+            (
+                arm,
+                ArmEntry {
+                    body,
+                    start,
+                    take,
+                    locals,
+                    alternatives,
+                },
+            ),
+        ) in arms.iter().zip(entries).enumerate()
         {
             let outer = replace(&mut self.span, arm.span);
             for (at, (checks, entry)) in alternatives
@@ -1718,7 +2008,7 @@ impl<'a> Builder<'a> {
             );
             self.assert(inside, Panic::Bounds);
         }
-        let first = held.project(Projection::Index(from));
+        let first = held.project(Projection::Index(Some(from)));
         let elem = self.place_ty(&first);
         let pointer = match mutable {
             true => self.program.types.intern(TyKind::RefMut(elem)),

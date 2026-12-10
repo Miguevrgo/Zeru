@@ -21,4 +21,11 @@ Error: A 'drop' method takes only 'var self' and returns nothing
     │     ──────────┬──────────
     │               ╰──────────── A 'drop' method takes only 'var self' and returns nothing
 ────╯
+Error: A 'drop' method must not take type parameters
+    ╭─[ tests/ui/ownership_drops/drop_signature.zr:21:5 ]
+    │
+ 21 │     fn drop<T>(var self) {}
+    │     ──────────┬─────────
+    │               ╰─────────── A 'drop' method must not take type parameters
+────╯
 [-] Error: aborting due to previous error

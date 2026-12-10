@@ -1,5 +1,5 @@
 struct P {
-    x: Vec<i32>,
+    x: i32?,
 }
 fn bigger<T>(a: T, b: T) T {
     if a > b {
@@ -15,8 +15,8 @@ struct Stack<T> {
     }
 }
 fn main() {
-    var p = P { x: Vec[1] };
-    var q = P { x: Vec[2] };
+    var p = P { x: None };
+    var q = P { x: None };
     var r = bigger(p, q);
     const names: Stack<String> = Stack { items: Vec[String.from("a")] };
     println("{}", names.top());

@@ -132,12 +132,16 @@ pub struct HashMap<K: Hash, V> {
     // println("{} {}", scores.len(), *scores.get(&7).unwrap()); // 1 25
     // ```
     pub fn insert(var self, key: K, value: V) {
-        const found = self.find(&key);
-        if found.is_some() {
-            self.pairs[self.slots[found.unwrap()] as usize] = (key, value);
+        const bits = hash(__zeru_hash_bits(key));
+        if self.groups.is_empty() {
+            self.grow();
+        }
+        const (slot, found) = self.probe(&key, bits);
+        if found {
+            self.pairs[self.slots[slot] as usize] = (key, value);
             return;
         }
-        self.add((key, value));
+        self.insert_at(slot, bits, (key, value));
     }
 
     // Returns a reference to the value under `key`, first storing `value`
@@ -155,27 +159,40 @@ pub struct HashMap<K: Hash, V> {
     // println("{} {}", *counts.get(&3).unwrap(), *counts.get(&1).unwrap()); // 2 1
     // ```
     pub fn get_or_insert(var self, key: K, value: V) &var V {
-        const found = self.find(&key);
-        if found.is_none() {
-            self.add((key, value));
-            return &var self.pairs[self.pairs.len() - 1].1;
-        }
-        return &var self.pairs[self.slots[found.unwrap()] as usize].1;
-    }
-
-    // Add `entry`, whose key the map does not hold.
-    fn add(var self, entry: (K, V)) {
-        if self.room == 0 {
+        const bits = hash(__zeru_hash_bits(key));
+        if self.groups.is_empty() {
             self.grow();
         }
-        self.pairs.push(entry);
-        self.place(self.pairs.len() - 1);
+        const (slot, found) = self.probe(&key, bits);
+        if found {
+            return &var self.pairs[self.slots[slot] as usize].1;
+        }
+        self.insert_at(slot, bits, (key, value));
+        return &var self.pairs[self.pairs.len() - 1].1;
     }
 
-    // Put the index of entry `index`, whose key no slot holds, in the first
-    // free slot of its search.
+    fn insert_at(var self, slot: usize, bits: u64, entry: (K, V)) {
+        const empty = self.control(slot) == EMPTY;
+        if empty && self.room == 0 {
+            self.grow();
+            self.pairs.push(entry);
+            self.place_with(self.pairs.len() - 1, bits);
+            return;
+        }
+        if empty {
+            self.room -= 1;
+        }
+        self.pairs.push(entry);
+        self.set_control(slot, bits >> 57);
+        self.slots[slot] = (self.pairs.len() - 1) as u32;
+    }
+
     fn place(var self, index: usize) {
         const bits = hash(__zeru_hash_bits(self.pairs[index].0));
+        self.place_with(index, bits);
+    }
+
+    fn place_with(var self, index: usize, bits: u64) {
         const mask = self.groups.len() / 2 - 1;
         var at = (bits >> 32) as usize & mask;
         var stride: usize = 0;
@@ -283,18 +300,38 @@ pub struct HashMap<K: Hash, V> {
     // println("{}", cache.is_empty()); // true
     // ```
     pub fn clear(var self) {
-        self.groups.clear();
-        self.slots.clear();
+        for i in 0..self.groups.len() {
+            self.groups[i] = u64.MAX;
+        }
         self.pairs.clear();
-        self.room = 0;
+        self.room = self.groups.len() / 2 * 14;
     }
 
     // Returns how many entries the map holds.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashmap::{HashMap};
+    //
+    // var scores: HashMap<str, i32> = HashMap.new();
+    // scores.insert("ann", 10);
+    // println("{}", scores.len()); // 1
+    // ```
     pub fn len(self) usize {
         return self.pairs.len();
     }
 
     // Returns whether the map holds no entries.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashmap::{HashMap};
+    //
+    // const scores: HashMap<str, i32> = HashMap.new();
+    // println("{}", scores.is_empty()); // true
+    // ```
     pub fn is_empty(self) bool {
         return self.pairs.is_empty();
     }
@@ -318,6 +355,36 @@ pub struct HashMap<K: Hash, V> {
         return self.pairs.copy();
     }
 
+    fn probe(self, key: &K, bits: u64) (usize, bool) {
+        const top = (bits >> 57) as u32;
+        const mask = self.groups.len() / 2 - 1;
+        var at = (bits >> 32) as usize & mask;
+        var stride: usize = 0;
+        var open = usize.MAX;
+        while true {
+            const found = self.scan(at, top);
+            var hits = found.0;
+            while hits != 0 {
+                const slot = at * 16 + hits.trailing_zeros();
+                if self.pairs[self.slots[slot] as usize].0 == *key {
+                    return (slot, true);
+                }
+                hits = hits & (hits - 1);
+            }
+            if open == usize.MAX {
+                const free = self.free_slots(at);
+                if free != 0 {
+                    open = at * 16 + free.trailing_zeros();
+                }
+            }
+            if found.1 != 0 {
+                return (open, false);
+            }
+            stride += 1;
+            at = (at + stride) & mask;
+        }
+    }
+
     // The slot holding `key`: groups are searched in a triangular sequence
     // until one has a slot never used.
     fn find(self, key: &K) usize? {
@@ -325,26 +392,11 @@ pub struct HashMap<K: Hash, V> {
             return None;
         }
         const bits = hash(__zeru_hash_bits(*key));
-        const top = (bits >> 57) as u32;
-        const mask = self.groups.len() / 2 - 1;
-        var at = (bits >> 32) as usize & mask;
-        var stride: usize = 0;
-        while true {
-            const found = self.scan(at, top);
-            var hits = found.0;
-            while hits != 0 {
-                const slot = at * 16 + hits.trailing_zeros();
-                if self.pairs[self.slots[slot] as usize].0 == *key {
-                    return slot;
-                }
-                hits = hits & (hits - 1);
-            }
-            if found.1 != 0 {
-                return None;
-            }
-            stride += 1;
-            at = (at + stride) & mask;
+        const (slot, found) = self.probe(key, bits);
+        if found {
+            return slot;
         }
+        return None;
     }
 
     fn scan(self, group: usize, byte: u32) (u32, u32) {

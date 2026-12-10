@@ -1,0 +1,10 @@
+fn bad<T>(x: T<i32>) T {
+    return x;
+}
+
+fn main() {
+    const _s: String<i32> = String.new();
+    const _a: Vec = Vec.new();
+    const _b: Vec<i32, i32> = Vec.new();
+    const _c: Array<i32> = [1];
+}

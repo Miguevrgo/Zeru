@@ -16,4 +16,26 @@ fn main() {
         deep.push('(');
     }
     println("{}", regex::compile(deep).unwrap_err());
+    const lazy_plus = regex::compile("a+?").unwrap();
+    const lazy_star = regex::compile(".*?b").unwrap();
+    const lazy_range = regex::compile("a{1,3}?").unwrap();
+    const lazy_opt = regex::compile("a??b").unwrap();
+    println(
+        "{} {} {} {}",
+        lazy_plus.find("aaaa").unwrap(),
+        lazy_star.find("xxbyyb").unwrap(),
+        lazy_range.find("aaaa").unwrap(),
+        lazy_opt.find("ab").unwrap(),
+    );
+    const esc = regex::compile(`[Z-\]]+`).unwrap();
+    const ctrl = regex::compile(`[\n-\r]+`).unwrap();
+    println(
+        "{} {} {} {}",
+        esc.find("]Z").unwrap(),
+        ctrl.find("\n\r").unwrap().len(),
+        regex::compile(`[a-\d]`).unwrap_err(),
+        regex::compile("a++").unwrap_err(),
+    );
+    const anchored = regex::compile("^ab").unwrap();
+    println("{} {}", anchored.is_match(long), anchored.is_match("ab"));
 }

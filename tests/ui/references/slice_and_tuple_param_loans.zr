@@ -1,0 +1,38 @@
+fn grow_slice(s: &var [Vec<i32>]) {
+    s[0].push(99);
+}
+
+fn bad_slice(s: &var [Vec<i32>]) i32 {
+    const r = &s[0][0];
+    grow_slice(s);
+    return *r;
+}
+
+fn put_ref(s: &var [&i32], r: &i32) {
+    s[0] = r;
+}
+
+fn bad_escape(s: &var [&i32]) {
+    const x = 42;
+    put_ref(s, &x);
+}
+
+fn grow_pair(p: (&var Vec<i32>, &var Vec<i32>)) {
+    p.0.push(99);
+}
+
+fn bad_pair(p: (&var Vec<i32>, &var Vec<i32>)) i32 {
+    const r = &(*p.0)[0];
+    grow_pair(p);
+    return *r;
+}
+
+fn main() {
+    var vs = Vec[Vec[1]];
+    var x = 1;
+    var rs = Vec[&x];
+    var a = Vec[1];
+    var b = Vec[2];
+    println("{} {}", bad_slice(&var vs[..]), bad_pair((&var a, &var b)));
+    bad_escape(&var rs[..]);
+}

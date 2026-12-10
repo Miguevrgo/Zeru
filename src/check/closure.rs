@@ -3,7 +3,9 @@
 //! when the body changes it, a `&var`; a closure is a struct of those
 //! references, and the borrow checker sees it as one.
 
-use crate::ast::{Closure, ClosureBody, Expression};
+use std::collections::HashSet;
+
+use crate::ast::{Closure, ClosureBody, Expression, ExpressionKind, Statement, StatementKind};
 use crate::errors::Span;
 use crate::items::DefId;
 use crate::tir::{self, Block, Expr, ExprKind, Place, Stmt, StmtKind};
@@ -20,6 +22,7 @@ impl FnCx<'_, '_> {
         closure: &Closure,
         expected: Option<(Vec<Ty>, Ty)>,
         span: Span,
+        own_name: Option<String>,
     ) -> Expr {
         if let Some((wanted, _)) = &expected
             && wanted.len() != closure.params.len()
@@ -36,19 +39,25 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
+        if let Some(dup) = super::first_duplicate(closure.params.iter().map(|p| &p.name)) {
+            self.error(format!("Closure declares parameter '{dup}' twice"), span);
+        }
         let scope = self.scope.clone();
         let mut params = Vec::new();
-        for (at, (name, written, _)) in closure.params.iter().enumerate() {
+        for (at, param) in closure.params.iter().enumerate() {
             let wanted = expected.as_ref().map(|(wanted, _)| wanted[at]);
             let wanted = wanted.map(|ty| self.resolve(ty));
-            let ty = match (written, wanted) {
-                (Some(spec), _) => self.cx.resolve_type(spec, &scope, span),
+            let ty = match (&param.ty, wanted) {
+                (Some(spec), _) => self.resolve_type(spec, span),
                 (None, Some(ty)) if self.cx.types.is_concrete(ty) => ty,
                 (None, Some(ty)) if let Some(ty) = self.settle_literal(ty) => ty,
                 (None, Some(ty)) if self.open(ty, span) => Types::ERROR,
                 (None, _) => {
-                    self.error(format!("Cannot tell the type of '{name}' here"), span)
-                        .help(format!("write it, as in {name}: i32"));
+                    self.error(
+                        format!("Cannot tell the type of '{}' here", param.name),
+                        span,
+                    )
+                    .help(format!("write it, as in {}: i32", param.name));
                     Types::ERROR
                 }
             };
@@ -79,8 +88,10 @@ impl FnCx<'_, '_> {
             .types
             .new_closure(params.clone(), known.unwrap_or(Types::VOID));
 
+        let mut mentioned = HashSet::new();
+        collect_body_idents(&closure.body, &mut mentioned);
         for outer in self.visible() {
-            if self.cx.sources.word_in(span, &outer.name).is_some() {
+            if mentioned.contains(outer.name.as_str()) {
                 self.counter(outer.ty, None);
             }
         }
@@ -89,14 +100,15 @@ impl FnCx<'_, '_> {
         let mut inner = FnCx::new(self.cx, scope, known.unwrap_or(Types::VOID));
         inner.in_instance = in_instance;
         inner.in_closure = true;
-        inner.own_name = self.naming.take();
+        inner.own_name = own_name;
         inner.outer = outer;
         inner.enter();
         let env = inner.cx.types.intern(TyKind::Ref(ty));
         let mut locals = vec![inner.declare("", env, false, false, span)];
-        for ((name, _, mutable), &param) in closure.params.iter().zip(&params) {
-            let view = inner.cx.owns_heap(param);
-            if view && *mutable {
+        for (param, &ty) in closure.params.iter().zip(&params) {
+            let name = &param.name;
+            let view = inner.cx.owns_heap(ty);
+            if view && param.mutable {
                 let at = inner.cx.sources.word_in(span, name).unwrap_or(span);
                 inner
                     .error(
@@ -107,8 +119,8 @@ impl FnCx<'_, '_> {
                         "change a copy of it, as in var own = {name}.copy();"
                     ));
             }
-            let local = inner.declare(name, param, *mutable, view, span);
-            if !*mutable {
+            let local = inner.declare(name, ty, param.mutable, view, span);
+            if !param.mutable {
                 inner.fix(local, if view { Fixed::Lent } else { Fixed::Param });
             }
             locals.push(local);
@@ -341,5 +353,138 @@ pub(super) fn holds(types: &Types, ty: Ty, is: &dyn Fn(Ty) -> bool) -> bool {
         | TyKind::Result(inner) => inside(inner),
         TyKind::Tuple(parts) | TyKind::Adt(_, parts) => parts.iter().any(inside),
         _ => false,
+    }
+}
+
+fn collect_body_idents<'a>(body: &'a ClosureBody, out: &mut HashSet<&'a str>) {
+    match body {
+        ClosureBody::Expression(expr) => collect_expr_idents(expr, out),
+        ClosureBody::Block(stmts) => stmts.iter().for_each(|s| collect_stmt_idents(s, out)),
+    }
+}
+
+fn collect_stmt_idents<'a>(stmt: &'a Statement, out: &mut HashSet<&'a str>) {
+    match &stmt.kind {
+        StatementKind::Var { value, .. }
+        | StatementKind::VarTuple { value, .. }
+        | StatementKind::Expression(value) => collect_expr_idents(value, out),
+        StatementKind::Return(Some(value)) => collect_expr_idents(value, out),
+        StatementKind::While { cond, body } => {
+            collect_expr_idents(cond, out);
+            collect_stmt_idents(body, out);
+        }
+        StatementKind::ForIn { iterable, body, .. } => {
+            collect_expr_idents(iterable, out);
+            collect_stmt_idents(body, out);
+        }
+        StatementKind::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            collect_expr_idents(condition, out);
+            collect_stmt_idents(then_branch, out);
+            if let Some(branch) = else_branch {
+                collect_stmt_idents(branch, out);
+            }
+        }
+        StatementKind::Block(stmts) => stmts.iter().for_each(|s| collect_stmt_idents(s, out)),
+        _ => {}
+    }
+}
+
+fn collect_expr_idents<'a>(expr: &'a Expression, out: &mut HashSet<&'a str>) {
+    match &expr.kind {
+        ExpressionKind::Identifier(name) => {
+            out.insert(name);
+        }
+        ExpressionKind::Prefix { right: inner, .. }
+        | ExpressionKind::Get { object: inner, .. }
+        | ExpressionKind::Cast { left: inner, .. }
+        | ExpressionKind::BorrowRef(inner)
+        | ExpressionKind::BorrowRefMut(inner)
+        | ExpressionKind::Dereference(inner)
+        | ExpressionKind::Try { value: inner, .. } => collect_expr_idents(inner, out),
+        ExpressionKind::Infix { left, right, .. }
+        | ExpressionKind::Assign {
+            target: left,
+            value: right,
+            ..
+        }
+        | ExpressionKind::Index { left, index: right }
+        | ExpressionKind::Range {
+            start: left,
+            end: right,
+            ..
+        }
+        | ExpressionKind::ArrayRepeat {
+            value: left,
+            count: right,
+        }
+        | ExpressionKind::VecRepeat {
+            value: left,
+            count: right,
+        } => {
+            collect_expr_idents(left, out);
+            collect_expr_idents(right, out);
+        }
+        ExpressionKind::Slice {
+            left, start, end, ..
+        } => {
+            collect_expr_idents(left, out);
+            if let Some(s) = start {
+                collect_expr_idents(s, out);
+            }
+            if let Some(e) = end {
+                collect_expr_idents(e, out);
+            }
+        }
+        ExpressionKind::Call {
+            function,
+            arguments,
+            ..
+        } => {
+            collect_expr_idents(function, out);
+            arguments.iter().for_each(|a| collect_expr_idents(a, out));
+        }
+        ExpressionKind::StructLiteral { fields, .. } => {
+            fields.iter().for_each(|(_, v)| collect_expr_idents(v, out));
+        }
+        ExpressionKind::ArrayLiteral(items)
+        | ExpressionKind::VecLiteral(items)
+        | ExpressionKind::Tuple(items) => items.iter().for_each(|i| collect_expr_idents(i, out)),
+        ExpressionKind::If {
+            condition,
+            then,
+            otherwise,
+        } => {
+            collect_expr_idents(condition, out);
+            collect_expr_idents(then, out);
+            collect_expr_idents(otherwise, out);
+        }
+        ExpressionKind::Match { value, arms } => {
+            collect_expr_idents(value, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_expr_idents(guard, out);
+                }
+                collect_expr_idents(&arm.body, out);
+            }
+        }
+        ExpressionKind::Block(stmts) => stmts.iter().for_each(|s| collect_stmt_idents(s, out)),
+        ExpressionKind::Closure(closure) => collect_body_idents(&closure.body, out),
+        ExpressionKind::InlineAsm {
+            outputs, inputs, ..
+        } => {
+            outputs
+                .iter()
+                .chain(inputs)
+                .for_each(|op| collect_expr_idents(&op.expr, out));
+        }
+        ExpressionKind::Int(_)
+        | ExpressionKind::Float(_)
+        | ExpressionKind::StringLit(_)
+        | ExpressionKind::Boolean(_)
+        | ExpressionKind::None => {}
     }
 }

@@ -4,3 +4,6 @@ status: exit 0
 ["", "aa", ""] -b-b-
 false
 22
+a xxb a ab
+]Z 2 22 22
+false true

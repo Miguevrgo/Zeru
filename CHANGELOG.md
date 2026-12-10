@@ -2,9 +2,36 @@
 
 ## Unreleased
 
+### Language
+- `Array<T, N>` and `Vec<T>` implement `Eq`, `Ord`, and `Hash` when `T` does.
+
 ### Std
 - `combinations(k)`, `combinations_with_replacement(k)` and `permutations(k)` on Vecs, arrays and slices.
 - HashSet `entries()` copies the members into a Vec.
+- `VecDeque.with_capacity(n)`.
+- `math::sqrt` for `f32` and `f64`, lowered to `llvm.sqrt`.
+- Ring-buffer `VecDeque`, zero-value `HashSet`, faster string hashing and heap sift.
+- `std.regex` supports lazy quantifiers (`*?`, `+?`, `??`, `{n,m}?`), escaped character-class endpoints, fast `^`-anchored search and capture-free `is_match`.
+- Faster `fs::read_file`, in-place `File.read_line` shifting, single-probe `HashMap` insert and capacity-preserving `HashMap.clear()`.
+- Tighter `T!` and data-enum layouts, faster `Heap` size-class lookup and `mremap`, and skipped drop/copy/shrink allocator calls on empty Vecs.
+- Demand-driven stdlib checking and tighter lowering reachability, static relocation codegen, deduplicated constant strings, SSE2 `memcmp`/`bcmp`/`strlen`, faster `str.find`/`split`, `println` newline folding, pairwise float `simd::sum`, and short-circuit compound comparisons.
+
+### Fixed
+- Borrow checker tracks `&var [T]` and composite `&var` parameters, `VecExtend` loans, `Sink::Text` mutations, and promotes the exact borrowed temporary.
+- `os::output` reaps its child on read errors and retries `EINTR`; `term::key` retries `EINTR` and skips unlisted escape sequences; `OutStream.flush` preserves its buffer on write failure.
+- Unifying two open `for`-loop counters no longer overflows the compiler stack.
+- Format specifiers now work on `&String`.
+- Type arguments on non-generic types (`String`, type parameters) and wrong arity on `Vec`/`Array` now report errors.
+- Local module suggestions now work when compiling a file in the current directory.
+- `TcpStream.connect_timeout` restores blocking mode when the connection succeeds immediately.
+- `os::stdin` documentation and examples are attached to `stdin()` again.
+- `Vec<String>.min()` and `.max()` now work for owning `Ord` types.
+- `zeru fmt` handles `(fn(..) T)?`, single-element tuple patterns `(x,)`, comments after `#test`, and comments inside imports, 1-tuples and closure parameters.
+- `fn(...)` types now parse inside slices and nested generics.
+- Tuple destructuring type errors point at the right span and no longer duplicate or cascade.
+- Generic `drop` methods, `var self` methods against `self` trait bounds, nested closure captures in generic structs, and duplicate closure parameters are now rejected.
+- `--emit-ir` writes the optimized IR under `--release-safe`/`--release-fast`, and failed builds no longer create an empty `build/` directory.
+- Unified builtin shadowing, gated `__ZERU_SIMD_BYTES` to std, checked constant/negative array indices at compile time, and aligned `zeru test --release-fast` lowering checks with MIR.
 
 ## 0.5.1 (2026-12-04)
 

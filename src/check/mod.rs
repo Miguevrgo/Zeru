@@ -18,7 +18,7 @@ mod types;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::ast::{Statement, StatementKind, TypeParameter, TypeSpec};
+use crate::ast::{Param, Statement, StatementKind, TypeParameter, TypeSpec};
 use crate::errors::{Sources, Span, ZeruError, tidy};
 use crate::items::{DefId, ItemKind, Items, ModuleId};
 use crate::tir::{self, FnId};
@@ -81,7 +81,7 @@ struct StructDef {
 #[derive(Clone)]
 struct TraitMethod {
     name: String,
-    takes_self: bool,
+    receiver: Receiver,
     params: Vec<Ty>,
     ret: Ty,
 }
@@ -99,10 +99,19 @@ enum ConstState {
 /// A function instance: `def` at `args`, first asked for at `from` by the
 /// body of `parent`.
 struct Instance {
-    def: DefId,
+    def: Option<DefId>,
     args: Vec<Ty>,
     from: Span,
     parent: Option<FnId>,
+}
+
+/// Which `OutStream` write methods any checked `print`/`assert` needs.
+#[derive(Default)]
+struct PrintNeeds {
+    bytes: bool,
+    int: bool,
+    uint: bool,
+    float: bool,
 }
 
 pub struct Checker<'a> {
@@ -130,6 +139,7 @@ pub struct Checker<'a> {
     unsatisfied: HashSet<(DefId, Vec<Ty>)>,
     adts_seen: HashSet<Ty>,
     unreported: Cell<Option<Span>>,
+    prints: PrintNeeds,
     /// The bytes of a std.simd vector on the target being built for.
     simd_bytes: u64,
 }
@@ -168,7 +178,22 @@ impl<'a> Checker<'a> {
             unsatisfied: HashSet::new(),
             adts_seen: HashSet::new(),
             unreported: Cell::new(None),
+            prints: PrintNeeds::default(),
             simd_bytes,
+        }
+    }
+
+    fn note_print(&mut self, newline: bool, pieces: &[Vec<u8>], values: &[tir::Expr]) {
+        if newline || pieces.iter().any(|p| !p.is_empty()) {
+            self.prints.bytes = true;
+        }
+        for value in values {
+            match self.types.kind(value.ty) {
+                TyKind::Int(int) if int.signed() => self.prints.int = true,
+                TyKind::Int(_) => self.prints.uint = true,
+                TyKind::F32 | TyKind::F64 => self.prints.float = true,
+                _ => self.prints.bytes = true,
+            }
         }
     }
 
@@ -277,8 +302,25 @@ impl<'a> Checker<'a> {
     }
 
     /// Check everything reachable and return the program, or the errors.
-    pub fn check(mut self) -> Result<tir::Program, Vec<ZeruError>> {
-        let defs: Vec<DefId> = (0..self.items.items.len() as u32).map(DefId).collect();
+    pub fn check(self) -> Result<tir::Program, Vec<ZeruError>> {
+        self.check_items(false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_all_std(self) -> Result<tir::Program, Vec<ZeruError>> {
+        self.check_items(true)
+    }
+
+    fn check_items(mut self, include_std: bool) -> Result<tir::Program, Vec<ZeruError>> {
+        for (at, item) in self.items.items.iter().enumerate() {
+            if matches!(item.kind, ItemKind::Struct | ItemKind::Enum) {
+                self.types.name_adt(DefId(at as u32), item.name.clone());
+            }
+        }
+        let defs: Vec<DefId> = (0..self.items.items.len() as u32)
+            .map(DefId)
+            .filter(|&def| include_std || !self.items.is_std(def))
+            .collect();
         for &def in &defs {
             let item = self.items.item(def);
             match item.kind {
@@ -307,8 +349,21 @@ impl<'a> Checker<'a> {
         }
         self.check_recursive_types(&defs);
         self.drain();
-        let runtime = self.runtime();
-        let (structs, enums) = self.layouts();
+        let (mut structs, mut enums, mut done) = (HashMap::new(), HashMap::new(), 0);
+        self.layouts_into(&mut structs, &mut enums, &mut done);
+        let runtime = self.runtime(!tests.is_empty());
+        self.layouts_into(&mut structs, &mut enums, &mut done);
+        for closure in &self.closures {
+            let fields = closure.fields.clone();
+            structs.insert(
+                closure.ty,
+                tir::StructLayout {
+                    fields,
+                    drop: None,
+                    copy: None,
+                },
+            );
+        }
         self.warn_unused_items();
         let owning = self
             .types
@@ -342,17 +397,19 @@ impl<'a> Checker<'a> {
     /// The layout of every struct and enum type the program names, with the
     /// `drop` method of each struct that has one. Making those methods can
     /// name more types, so this repeats until nothing new turns up.
-    fn layouts(&mut self) -> (HashMap<Ty, tir::StructLayout>, HashMap<Ty, tir::EnumLayout>) {
-        let mut structs = HashMap::new();
-        let mut enums = HashMap::new();
-        let mut done = 0;
-        while done < self.types.len() {
+    fn layouts_into(
+        &mut self,
+        structs: &mut HashMap<Ty, tir::StructLayout>,
+        enums: &mut HashMap<Ty, tir::EnumLayout>,
+        done: &mut usize,
+    ) {
+        while *done < self.types.len() {
             let upto = self.types.len();
             for ty in self
                 .types
                 .all()
-                .skip(done)
-                .take(upto - done)
+                .skip(*done)
+                .take(upto - *done)
                 .collect::<Vec<_>>()
             {
                 let TyKind::Adt(def, args) = self.types.kind(ty).clone() else {
@@ -377,21 +434,9 @@ impl<'a> Checker<'a> {
                     .map(|method| self.instance(method, args, Span::default()));
                 structs.insert(ty, tir::StructLayout { fields, drop, copy });
             }
-            done = upto;
+            *done = upto;
             self.drain();
         }
-        for closure in &self.closures {
-            let fields = closure.fields.clone();
-            structs.insert(
-                closure.ty,
-                tir::StructLayout {
-                    fields,
-                    drop: None,
-                    copy: None,
-                },
-            );
-        }
-        (structs, enums)
     }
 
     /// Keep the body of closure `ty`, checked already, as a function of its
@@ -399,7 +444,7 @@ impl<'a> Checker<'a> {
     fn add_closure(&mut self, ty: Ty, body: tir::Function, fields: Vec<Ty>, named: bool) -> FnId {
         let id = FnId(self.functions.len() as u32);
         self.queued.push(Instance {
-            def: DefId(u32::MAX),
+            def: None,
             args: Vec::new(),
             from: body.span,
             parent: None,
@@ -437,7 +482,10 @@ impl<'a> Checker<'a> {
             return;
         }
         let instance = &self.queued[id.0 as usize];
-        let (def, args) = (instance.def, instance.args.clone());
+        let (def, args) = (
+            instance.def.expect("a queued function has a def"),
+            instance.args.clone(),
+        );
         let errors = self.errors.len();
         let outer = self.checking.replace(id);
         let function = body::check_function(self, def, &args);
@@ -452,7 +500,7 @@ impl<'a> Checker<'a> {
     /// an instance of `def`: a call to `def` from it is recursion.
     fn recursive(&self, def: DefId) -> bool {
         std::iter::successors(self.checking, |id| self.queued[id.0 as usize].parent)
-            .any(|id| self.queued[id.0 as usize].def == def)
+            .any(|id| self.queued[id.0 as usize].def == Some(def))
     }
 
     /// The function instance `def` at `args`, made and queued the first time.
@@ -464,7 +512,7 @@ impl<'a> Checker<'a> {
         let id = FnId(self.functions.len() as u32);
         self.functions.push(None);
         self.queued.push(Instance {
-            def,
+            def: Some(def),
             args: args.clone(),
             from,
             parent: self.checking,
@@ -543,7 +591,7 @@ impl<'a> Checker<'a> {
                 return None;
             }
         }
-        if let Some(dup) = first_duplicate(params.iter().map(|(n, _, _)| n)) {
+        if let Some(dup) = first_duplicate(params.iter().map(|p| &p.name)) {
             self.error(
                 format!("Function '{full}' declares parameter '{dup}' twice"),
                 span,
@@ -561,8 +609,8 @@ impl<'a> Checker<'a> {
         let mut receiver = Receiver::None;
         let mut param_tys = Vec::new();
         let mut callables = Vec::new();
-        for (index, (param, spec, mutable)) in params.iter().enumerate() {
-            if let TypeSpec::Fn(takes, returns) = spec {
+        for (index, param) in params.iter().enumerate() {
+            if let TypeSpec::Fn(takes, returns) = &param.ty {
                 let generic = generics.len() + callables.len();
                 let takes = takes
                     .iter()
@@ -578,10 +626,10 @@ impl<'a> Checker<'a> {
                 param_tys.push(self.types.intern(TyKind::Param(generic as u32)));
                 continue;
             }
-            if param == "self" {
+            if param.name == "self" {
                 match item.owner {
                     Some(owner) if index == 0 => {
-                        receiver = if *mutable {
+                        receiver = if param.mutable {
                             Receiver::Mutable
                         } else {
                             Receiver::Shared
@@ -598,7 +646,7 @@ impl<'a> Checker<'a> {
                 }
                 continue;
             }
-            param_tys.push(self.resolve_type(spec, &scope, span));
+            param_tys.push(self.resolve_type(&param.ty, &scope, span));
         }
         let ret = self.resolve_return(return_type.as_ref(), &scope, span);
 
@@ -618,14 +666,16 @@ impl<'a> Checker<'a> {
                 .help("end the program with a status code by calling exit(code)");
             }
         }
-        if item.owner.is_some()
-            && name == "drop"
-            && (params.len() != 1 || receiver != Receiver::Mutable || return_type.is_some())
-        {
-            self.error(
-                "A 'drop' method takes only 'var self' and returns nothing",
-                span,
-            );
+        if item.owner.is_some() && name == "drop" {
+            if !type_params.is_empty() {
+                self.error("A 'drop' method must not take type parameters", span);
+            }
+            if params.len() != 1 || receiver != Receiver::Mutable || return_type.is_some() {
+                self.error(
+                    "A 'drop' method takes only 'var self' and returns nothing",
+                    span,
+                );
+            }
         }
         if item.owner.is_some() && name == "copy" {
             self.error(
@@ -734,19 +784,24 @@ impl<'a> Checker<'a> {
         let mut shape = Vec::new();
         for method in methods {
             let is_self = |spec: &TypeSpec| matches!(spec, TypeSpec::Named(name) if name == "self");
+            if method.params.iter().skip(1).any(|p| is_self(&p.ty)) {
+                self.error("'self' must be the first parameter of a method", span);
+            }
+            let receiver = match method.params.first() {
+                Some(p) if is_self(&p.ty) && p.mutable => Receiver::Mutable,
+                Some(p) if is_self(&p.ty) => Receiver::Shared,
+                _ => Receiver::None,
+            };
             let params = method
                 .params
                 .iter()
-                .filter(|(_, spec, _)| !is_self(spec))
-                .map(|(_, spec, _)| self.resolve_type(spec, &scope, span))
+                .filter(|p| !is_self(&p.ty))
+                .map(|p| self.resolve_type(&p.ty, &scope, span))
                 .collect();
             let ret = self.resolve_return(method.return_type.as_ref(), &scope, span);
             shape.push(TraitMethod {
                 name: method.name.clone(),
-                takes_self: method
-                    .params
-                    .first()
-                    .is_some_and(|(_, spec, _)| is_self(spec)),
+                receiver,
                 params,
                 ret,
             });
@@ -792,11 +847,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Whether `ty` is a float, or a tuple or struct with one in its parts.
+    /// Whether `ty` is a float, or a compound type holding one.
     fn has_float(&mut self, ty: Ty) -> bool {
-        match self.parts_of(ty) {
-            Some(parts) => parts.into_iter().any(|part| self.has_float(part)),
-            None => self.types.is_float(ty),
+        if let Some(parts) = self.parts_of(ty) {
+            return parts.into_iter().any(|part| self.has_float(part));
+        }
+        match *self.types.kind(ty) {
+            TyKind::Array(elem, _) | TyKind::Vec(elem) => self.has_float(elem),
+            _ => self.types.is_float(ty),
         }
     }
 
@@ -942,17 +1000,22 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Whether `ty` can be a hash map key: an integer, a bool, an enum
-    /// without payloads, or a tuple or struct of those.
+    /// Whether `ty` can be a hash map key: an integer, a bool, text, a plain
+    /// enum, or a tuple, struct, array or Vec of those.
     fn hashes(&mut self, ty: Ty) -> bool {
         if let Some(parts) = self.parts_of(ty) {
             return parts.into_iter().all(|part| self.hashes(part));
         }
-        self.types.as_int(ty).is_some()
-            || ty == Types::BOOL
-            || ty == Types::STR
-            || ty == Types::STRING
-            || self.is_enum(ty).is_some_and(|def| !self.enum_has_data(def))
+        match *self.types.kind(ty) {
+            TyKind::Array(elem, _) | TyKind::Vec(elem) => self.hashes(elem),
+            _ => {
+                self.types.as_int(ty).is_some()
+                    || ty == Types::BOOL
+                    || ty == Types::STR
+                    || ty == Types::STRING
+                    || self.is_enum(ty).is_some_and(|def| !self.enum_has_data(def))
+            }
+        }
     }
 
     /// Report an argument that does not meet its parameter's bound, once per
@@ -1046,7 +1109,11 @@ impl<'a> Checker<'a> {
             let ret = self.types.subst(sig.ret, &args);
             let same =
                 |have: Ty, want: Ty| have == want || have == Types::ERROR || want == Types::ERROR;
-            if takes_self == wanted.takes_self
+            let receiver_ok = sig.receiver == wanted.receiver
+                || (wanted.receiver == Receiver::Mutable && sig.receiver == Receiver::Shared);
+            if receiver_ok
+                && sig.own_generics == 0
+                && sig.callables.is_empty()
                 && params.len() == wanted.params.len()
                 && params.iter().zip(&wanted.params).all(|(&p, &w)| same(p, w))
                 && same(ret, wanted.ret)
@@ -1054,14 +1121,18 @@ impl<'a> Checker<'a> {
             {
                 return None;
             }
-            let shown = self.signature(&wanted.name, takes_self, &params, ret);
+            let shown = self.signature(&wanted.name, sig.receiver, &params, ret);
             Some((wanted, Some((method, shown))))
         })
     }
 
     /// `fn name(self, ..) ret` as a method with these types is written.
-    fn signature(&self, name: &str, takes_self: bool, params: &[Ty], ret: Ty) -> String {
-        let receiver = takes_self.then(|| "self".to_string());
+    fn signature(&self, name: &str, receiver: Receiver, params: &[Ty], ret: Ty) -> String {
+        let receiver = match receiver {
+            Receiver::None => None,
+            Receiver::Shared => Some("self".to_string()),
+            Receiver::Mutable => Some("var self".to_string()),
+        };
         let params: Vec<String> = receiver
             .into_iter()
             .chain(params.iter().map(|&p| self.types.show(p)))
@@ -1086,7 +1157,7 @@ impl<'a> Checker<'a> {
         let Some((wanted, found)) = self.unmet_method(ty, trait_def, from) else {
             return;
         };
-        let asked = self.signature(&wanted.name, wanted.takes_self, &wanted.params, wanted.ret);
+        let asked = self.signature(&wanted.name, wanted.receiver, &wanted.params, wanted.ret);
         let items = self.items;
         let names: Vec<String> = items
             .methods_of(owner)
@@ -1193,7 +1264,7 @@ impl<'a> Checker<'a> {
 
     /// The parameters function `def` declares, and the first line of its
     /// declaration, for a note pointing there, unless std has it.
-    fn params_of(&self, def: DefId) -> (&'a [(String, TypeSpec, bool)], Option<Span>) {
+    fn params_of(&self, def: DefId) -> (&'a [Param], Option<Span>) {
         let decl = self.items.item(def).decl;
         let StatementKind::Function { params, .. } = &decl.kind else {
             unreachable!("a call is to a function")
@@ -1223,7 +1294,13 @@ impl<'a> Checker<'a> {
         self.instance(def, Vec::new(), Span::default())
     }
 
-    fn runtime(&mut self) -> Option<tir::Runtime> {
+    /// An already-instantiated prelude function `name`, if anything used it.
+    fn instantiated_prelude(&self, name: &str) -> Option<FnId> {
+        let def = self.items.lookup_value(ModuleId::PRELUDE, name)?;
+        self.instances.get(&(def, Vec::new())).copied()
+    }
+
+    fn runtime(&mut self, has_tests: bool) -> Option<tir::Runtime> {
         let global = ModuleId::PRELUDE;
         let mut prelude_struct = |name: &str| {
             let def = self.items.lookup_type(global, name)?;
@@ -1237,25 +1314,54 @@ impl<'a> Checker<'a> {
             let def = this.items.method(owner, name)?;
             Some(this.instance(def, Vec::new(), Span::default()))
         };
+        let opt_method = |this: &mut Self, need: bool, owner: DefId, name: &str| {
+            need.then(|| method(this, owner, name)).flatten()
+        };
+        let write_bytes = opt_method(self, self.prints.bytes, stream, "write_bytes");
+        let write_all = self.prelude_fn("__zeru_write_all");
+        let write_int = opt_method(self, self.prints.int, stream, "write_int");
+        let write_uint = opt_method(self, self.prints.uint, stream, "write_uint");
+        let write_float = opt_method(self, self.prints.float, stream, "write_float");
+        let flush = method(self, stream, "flush")?;
+        let alloc = method(self, heap, "alloc")?;
+        let realloc = method(self, heap, "realloc")?;
+        let str_cmp = self.prelude_fn("__zeru_str_cmp");
+        let string_cmp = self.prelude_fn("__zeru_string_cmp");
+        let str_hash = self.prelude_fn("__zeru_str_hash");
+        let string_hash = self.prelude_fn("__zeru_string_hash");
+        let test_index = has_tests.then(|| self.prelude_fn("__zeru_test_index"));
+        self.drain();
         let runtime = tir::Runtime {
             out_stream: stream_ty,
-            write_bytes: method(self, stream, "write_bytes")?,
-            write_all: self.prelude_fn("__zeru_write_all"),
-            write_int: method(self, stream, "write_int")?,
-            write_uint: method(self, stream, "write_uint")?,
-            write_float: method(self, stream, "write_float")?,
-            flush: method(self, stream, "flush")?,
+            write_bytes,
+            write_all,
+            write_int,
+            write_uint,
+            write_float,
+            flush,
             heap: heap_ty,
-            alloc: method(self, heap, "alloc")?,
-            realloc: method(self, heap, "realloc")?,
-            exit: self.prelude_fn("exit"),
-            str_cmp: self.prelude_fn("__zeru_str_cmp"),
-            string_cmp: self.prelude_fn("__zeru_string_cmp"),
-            str_hash: self.prelude_fn("__zeru_str_hash"),
-            string_hash: self.prelude_fn("__zeru_string_hash"),
-            test_index: self.prelude_fn("__zeru_test_index"),
+            alloc,
+            realloc,
+            exit: self.instantiated_prelude("exit"),
+            str_cmp,
+            string_cmp,
+            str_hash,
+            string_hash,
+            test_index,
+            stack: self.instantiated_prelude("__zeru_stack"),
+            globals: [
+                ("os", "__zeru_env"),
+                ("os", "__zeru_stdin"),
+                ("term", "__zeru_term"),
+            ]
+            .into_iter()
+            .filter_map(|(module, name)| {
+                let def = self.items.std_def(module, name)?;
+                let id = *self.instances.get(&(def, Vec::new()))?;
+                Some((id, name))
+            })
+            .collect(),
         };
-        self.drain();
         Some(runtime)
     }
 

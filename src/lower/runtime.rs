@@ -41,11 +41,15 @@ pub(super) fn runtime_symbol(symbol: &str) -> bool {
 impl<'a, 'ctx> Lower<'a, 'ctx> {
     /// A read-only global holding `bytes` and a terminating NUL, which a
     /// syscall taking a C string needs; a `\0` inside is kept as data.
-    pub(super) fn const_bytes(&self, bytes: &[u8]) -> PointerValue<'ctx> {
-        self.read_only(self.context.const_string(bytes, true).into(), "str")
+    pub(super) fn const_bytes(&mut self, bytes: &[u8]) -> PointerValue<'ctx> {
+        if let Some(&ptr) = self.bytes_cache.get(bytes) {
+            return ptr;
+        }
+        let ptr = self.read_only(self.context.const_string(bytes, true).into(), "str");
+        self.bytes_cache.insert(bytes.to_vec(), ptr);
+        ptr
     }
 
-    /// A private global holding `value`, which nothing writes.
     pub(super) fn read_only(&self, value: BasicValueEnum<'ctx>, name: &str) -> PointerValue<'ctx> {
         let global = self.module.add_global(value.get_type(), None, name);
         global.set_initializer(&value);
@@ -60,7 +64,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         function: FnId,
         args: &[BasicMetadataValueEnum<'ctx>],
     ) -> Option<BasicValueEnum<'ctx>> {
-        let value = self.functions[function.0 as usize];
+        let value = self.func(function);
         self.builder
             .build_call(value, args, "call")
             .unwrap()
@@ -121,7 +125,6 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         self.abort_block(&message)
     }
 
-    /// A block that writes `message` to stderr and aborts.
     pub(super) fn abort_block(&mut self, message: &str) -> BasicBlock<'ctx> {
         let here = self.builder.get_insert_block().expect("inside a block");
         let panic_bb = self.append("panic");
@@ -137,7 +140,6 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         panic_bb
     }
 
-    /// A call to the LLVM intrinsic `name` at type `ty`.
     pub(super) fn intrinsic(
         &self,
         name: &str,
@@ -155,7 +157,6 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             .unwrap()
     }
 
-    /// Panic when `condition` holds, then carry on in a fresh block.
     fn trap_if(&mut self, condition: IntValue<'ctx>, what: &str) {
         let panic_bb = self.panic_block(what);
         let ok_bb = self.append("ok");
@@ -329,20 +330,14 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         mut body: impl FnMut(&mut Self, IntValue<'ctx>),
     ) {
         let usize_type = self.usize_type();
-        let index_slot = self.alloca(Types::USIZE, "i");
-        self.builder
-            .build_store(index_slot, usize_type.const_zero())
-            .unwrap();
+        let before = self.builder.get_insert_block().expect("a block");
         let cond_bb = self.append("count_cond");
         let body_bb = self.append("count_body");
         let after = self.append("count_after");
         self.builder.build_unconditional_branch(cond_bb).unwrap();
         self.builder.position_at_end(cond_bb);
-        let index = self
-            .builder
-            .build_load(usize_type, index_slot, "i")
-            .unwrap()
-            .into_int_value();
+        let phi = self.builder.build_phi(usize_type, "i").unwrap();
+        let index = phi.as_basic_value().into_int_value();
         let more = self
             .builder
             .build_int_compare(IntPredicate::ULT, index, count, "more")
@@ -356,8 +351,9 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             .builder
             .build_int_add(index, usize_type.const_int(1, false), "next")
             .unwrap();
-        self.builder.build_store(index_slot, next).unwrap();
+        let latch = self.builder.get_insert_block().expect("a block");
         self.builder.build_unconditional_branch(cond_bb).unwrap();
+        phi.add_incoming(&[(&usize_type.const_zero(), before), (&next, latch)]);
         self.builder.position_at_end(after);
     }
 
@@ -370,7 +366,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         let elem = self.llvm_ty(elem);
         unsafe {
             self.builder
-                .build_gep(elem, data, &[index], "slot")
+                .build_in_bounds_gep(elem, data, &[index], "slot")
                 .unwrap()
         }
     }
@@ -384,7 +380,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
     /// build with checks.
     fn bytes_to_allocate(&mut self, elem: Ty, count: IntValue<'ctx>) -> IntValue<'ctx> {
         let size = self.size_of(elem);
-        let checked = self.mode.emit_safety_checks();
+        let checked = self.checked();
         self.int_arith(BinOp::Mul, count, size, false, checked)
             .into_int_value()
     }
@@ -421,7 +417,10 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         count: IntValue<'ctx>,
     ) {
         let size = self.bytes_for(elem, count);
-        self.builder.build_memmove(dst, 1, src, 1, size).unwrap();
+        let align = self.align_of(elem);
+        self.builder
+            .build_memmove(dst, align, src, align, size)
+            .unwrap();
     }
 
     pub(super) fn store_vec(
@@ -573,7 +572,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         let more = self.operand(more).imm().into_int_value();
         let (vec, ty, _) = self.vec_at(place);
         let current = self.load_field(vec, ty, 1).into_int_value();
-        let checked = self.mode.emit_safety_checks();
+        let checked = self.checked();
         let needed = self.int_arith(BinOp::Add, current, more, false, checked);
         self.reserve(vec, ty, needed.into_int_value());
     }
@@ -596,7 +595,10 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             });
         } else {
             let size = self.bytes_for(elem, count);
-            self.builder.build_memcpy(end, 1, from, 1, size).unwrap();
+            let align = self.align_of(elem);
+            self.builder
+                .build_memcpy(end, align, from, align, size)
+                .unwrap();
         }
         self.store_field(vec, ty, 1, grown);
     }
@@ -605,17 +607,23 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         let (vec, ty, elem) = self.vec_at(place);
         let current = self.load_field(vec, ty, 1).into_int_value();
         let cap = self.load_field(vec, ty, 2).into_int_value();
-        let data = self.load_field(vec, ty, 0).into_pointer_value();
-        let old = self.bytes_for(elem, cap);
-        let new = self.bytes_for(elem, current);
-        let resized = self.resize_buffer(data, old, new);
-        self.store_vec(vec, ty, resized, current, current);
+        let shrinks = self
+            .builder
+            .build_int_compare(IntPredicate::NE, current, cap, "shrinks")
+            .unwrap();
+        self.if_then(shrinks, |this| {
+            let data = this.load_field(vec, ty, 0).into_pointer_value();
+            let old = this.bytes_for(elem, cap);
+            let new = this.bytes_for(elem, current);
+            let resized = this.resize_buffer(data, old, new);
+            this.store_vec(vec, ty, resized, current, current);
+        });
     }
 
     fn slot_ptr(&mut self, place: &Place, at: &Operand) -> (PointerValue<'ctx>, Ty) {
         let at = self.operand(at).imm().into_int_value();
         let (vec, ty, elem) = self.vec_at(place);
-        if self.mode.emit_safety_checks() {
+        if self.checked() {
             let cap = self.load_field(vec, ty, 2).into_int_value();
             let oob = self
                 .builder
@@ -658,29 +666,30 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
     /// Emit a std stub returning a runtime variable: `__zeru_stack` from
     /// start.s, or a zeroed internal global sized from its return type.
     pub(super) fn runtime_fn(&mut self, id: FnId) -> bool {
-        let body = &self.bodies[id.0 as usize];
-        let name = match body.symbol.as_str() {
-            "__zeru_stack" => "__zeru_stack",
-            "os::__zeru_env" => "__zeru_env",
-            "os::__zeru_stdin" => "__zeru_stdin",
-            "term::__zeru_term" => "__zeru_term",
-            _ => return false,
+        let runtime = &self.program.runtime;
+        let (is_stack, name) = if Some(id) == runtime.stack {
+            (true, "__zeru_stack")
+        } else if let Some(&(_, name)) = runtime.globals.iter().find(|&&(f, _)| f == id) {
+            (false, name)
+        } else {
+            return false;
         };
-        let function = self.functions[id.0 as usize];
+        let body = &self.bodies[id.0 as usize];
+        let function = self.func(id);
         let ret = body.locals[0].ty;
         let TyKind::Ptr(pointee) = *self.types().kind(ret) else {
             unreachable!("runtime variable returns a pointer");
         };
         let entry = self.context.append_basic_block(function, "entry");
         self.builder.position_at_end(entry);
-        let value: BasicValueEnum = match name {
-            "__zeru_stack" => {
+        let value: BasicValueEnum = match is_stack {
+            true => {
                 let llvm = self.llvm_ty(ret);
                 self.builder
                     .build_load(llvm, self.stack_global(), "")
                     .unwrap()
             }
-            _ => {
+            false => {
                 let llvm = self.llvm_ty(pointee);
                 let global = self.module.add_global(llvm, None, name);
                 global.set_initializer(&llvm.const_zero());
@@ -694,7 +703,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
 
     /// The stdout and stderr `OutStream` globals, empty with their fd set,
     /// and the program's `Heap`, empty.
-    pub(super) fn init_globals(&mut self) {
+    pub(super) fn init_globals(&mut self, uses_heap: bool) {
         let stream_ty = self.program.runtime.out_stream;
         let shape = self.struct_type(stream_ty);
         let streams = [("__stdout_stream", 1), ("__stderr_stream", 2)].map(|(name, fd)| {
@@ -714,12 +723,14 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             global.as_pointer_value()
         });
         self.streams = Some(streams);
-        let heap = self.struct_type(self.program.runtime.heap);
-        let global = self
-            .module
-            .add_global(heap, Some(AddressSpace::default()), "__zeru_heap");
-        global.set_initializer(&heap.const_zero());
-        self.heap = Some(global.as_pointer_value());
+        if uses_heap {
+            let heap = self.struct_type(self.program.runtime.heap);
+            let global = self
+                .module
+                .add_global(heap, Some(AddressSpace::default()), "__zeru_heap");
+            global.set_initializer(&heap.const_zero());
+            self.heap = Some(global.as_pointer_value());
+        }
     }
 
     /// `__zeru_flush`, which writes out what both streams hold: run as
@@ -872,7 +883,12 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             }
             match main {
                 _ if !this.program.tests.is_empty() => {
-                    let index = this.call_fn(this.program.runtime.test_index, &[]);
+                    let test_index = this
+                        .program
+                        .runtime
+                        .test_index
+                        .expect("tests need test_index");
+                    let index = this.call_fn(test_index, &[]);
                     let index = index.expect("a number").into_int_value();
                     let done = this.context.append_basic_block(function, "done");
                     let cases: Vec<_> = this
@@ -920,11 +936,23 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         };
         let runtime = &self.program.runtime;
         let (write_bytes, flush) = (runtime.write_bytes, runtime.flush);
+        let last = pieces.len().saturating_sub(1);
         for (at, piece) in pieces.iter().enumerate() {
-            if !piece.is_empty() {
-                let text = self.const_bytes(piece);
-                let len = self.usize_type().const_int(piece.len() as u64, false);
-                self.call_fn(write_bytes, &[stream.into(), text.into(), len.into()]);
+            let fold = newline && at == last;
+            if !piece.is_empty() || fold {
+                let folded;
+                let data: &[u8] = if fold {
+                    folded = [piece.as_slice(), b"\n"].concat();
+                    &folded
+                } else {
+                    piece
+                };
+                let text = self.const_bytes(data);
+                let len = self.usize_type().const_int(data.len() as u64, false);
+                self.call_fn(
+                    write_bytes.expect("print needs write_bytes"),
+                    &[stream.into(), text.into(), len.into()],
+                );
             }
             if let Some(value) = values.get(at) {
                 let ty = self.operand_ty(value);
@@ -933,9 +961,14 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             }
         }
         if newline {
-            let text = self.const_bytes(b"\n");
-            let one = self.usize_type().const_int(1, false);
-            self.call_fn(write_bytes, &[stream.into(), text.into(), one.into()]);
+            if pieces.is_empty() {
+                let text = self.const_bytes(b"\n");
+                let one = self.usize_type().const_int(1, false);
+                self.call_fn(
+                    write_bytes.expect("println needs write_bytes"),
+                    &[stream.into(), text.into(), one.into()],
+                );
+            }
             self.call_fn(flush, &[stream.into()]);
         }
     }
@@ -966,7 +999,10 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
                         "bool_len",
                     )
                     .unwrap();
-                self.call_fn(write_bytes, &[stream.into(), text.into(), len.into()]);
+                self.call_fn(
+                    write_bytes.expect("bool print needs write_bytes"),
+                    &[stream.into(), text.into(), len.into()],
+                );
             }
             (TyKind::Int(int), Val::Imm(number)) => {
                 let signed = int.signed();
@@ -975,7 +1011,10 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
                     .build_int_cast_sign_flag(number.into_int_value(), i64_type, signed, "wide")
                     .unwrap();
                 let method = if signed { write_int } else { write_uint };
-                self.call_fn(method, &[stream.into(), wide.into()]);
+                self.call_fn(
+                    method.expect("int print needs write_int/write_uint"),
+                    &[stream.into(), wide.into()],
+                );
             }
             (TyKind::F32 | TyKind::F64, Val::Imm(number)) => {
                 let wide = self
@@ -986,12 +1025,18 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
                     .context
                     .bool_type()
                     .const_int(u64::from(ty == Types::F32), false);
-                self.call_fn(write_float, &[stream.into(), wide.into(), single.into()]);
+                self.call_fn(
+                    write_float.expect("float print needs write_float"),
+                    &[stream.into(), wide.into(), single.into()],
+                );
             }
             (_, Val::Mem(text)) => {
                 let ptr = self.load_field(text, ty, 0);
                 let len = self.load_field(text, ty, 1);
-                self.call_fn(write_bytes, &[stream.into(), ptr.into(), len.into()]);
+                self.call_fn(
+                    write_bytes.expect("text print needs write_bytes"),
+                    &[stream.into(), ptr.into(), len.into()],
+                );
             }
             _ => {}
         }

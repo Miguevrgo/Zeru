@@ -39,11 +39,9 @@ pub(super) struct FnCx<'c, 'a> {
     pub(super) captures: Vec<Captured>,
     pub(super) infer_ret: bool,
     pub(super) in_closure: bool,
-    pub(super) naming: Option<String>,
     pub(super) own_name: Option<String>,
     /// The expression statement being checked, whose value nothing uses.
-    pub(super) statement: Span,
-    /// How many errors there were before this function.
+    pub(super) statement: Option<Span>,
     pub(super) errors_before: usize,
 }
 
@@ -97,10 +95,10 @@ pub(super) fn check_function(cx: &mut Checker, def: DefId, args: &[Ty]) -> tir::
     let params: Vec<LocalId> = params
         .iter()
         .zip(&param_tys)
-        .map(|((param, _, mutable), &ty)| {
-            let receiver = param == "self" && sig.receiver != Receiver::None;
-            let local = fx.declare(param, ty, *mutable, receiver, span);
-            if !*mutable {
+        .map(|(param, &ty)| {
+            let receiver = param.name == "self" && sig.receiver != Receiver::None;
+            let local = fx.declare(&param.name, ty, param.mutable, receiver, span);
+            if !param.mutable {
                 fx.fix(local, Fixed::Param);
             }
             local
@@ -171,9 +169,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             captures: Vec::new(),
             infer_ret: false,
             in_closure: false,
-            naming: None,
             own_name: None,
-            statement: Span::default(),
+            statement: None,
             errors_before,
         }
     }
@@ -182,8 +179,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
         self.fixed[id.0 as usize] = Some(why);
     }
 
+    pub(super) fn resolve_type(&mut self, spec: &crate::ast::TypeSpec, span: Span) -> Ty {
+        let scope = self.scope.clone();
+        self.cx.resolve_type(spec, &scope, span)
+    }
+
     pub(super) fn ty(&mut self, ty: Ty) -> String {
         let ty = self.resolve(ty);
+        let ty = self.literal_default(ty).unwrap_or(ty);
         self.cx.types.show(ty)
     }
 
@@ -443,7 +446,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
             .map(|(_, id)| *id)
     }
 
-    /// Note that local `id` is read.
     pub(super) fn note_read(&mut self, id: LocalId) {
         self.read[id.0 as usize] = true;
     }
@@ -480,7 +482,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
     pub(super) fn consume(&mut self, expr: &mut Expr) {
         let ty = self.resolve(expr.ty);
         if !self.cx.owns_heap(ty) {
-            if matches!(&expr.kind, ExprKind::Read(place) if !matches!(place, Place::Temp(_))) {
+            if !self.open_counter(ty)
+                && matches!(&expr.kind, ExprKind::Read(place) if !matches!(place, Place::Temp(_)))
+            {
                 self.open(ty, expr.span);
             }
             return;
@@ -960,16 +964,16 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 ..
             } => {
                 let expected = match type_annotation {
-                    Some(spec) => {
-                        let scope = self.scope.clone();
-                        Some(self.cx.resolve_type(spec, &scope, span))
-                    }
-                    None => self.open_type(value),
+                    Some(spec) => Some(self.resolve_type(spec, span)),
+                    None if name != "_" => self.open_type(value),
+                    None => None,
                 };
-                if matches!(value.kind, ExpressionKind::Closure(_)) {
-                    self.naming = Some(name.clone());
-                }
-                let checked = self.value(value, expected);
+                let checked = match &value.kind {
+                    ExpressionKind::Closure(closure) => {
+                        self.closure(closure, None, value.span, Some(name.clone()))
+                    }
+                    _ => self.value(value, expected),
+                };
                 if name == "_" {
                     return Some(Stmt {
                         kind: StmtKind::Expr(checked),
@@ -991,12 +995,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 value,
             } => {
                 self.named_once(names, span);
-                let hints: Vec<Option<Ty>> =
-                    names.iter().map(|names| self.names_type(names)).collect();
+                let mut flat = Vec::new();
+                let hints: Vec<Option<Ty>> = names
+                    .iter()
+                    .map(|names| self.resolve_name_types(names, span, &mut flat))
+                    .collect();
                 let mut value = self.unpacked(value, hints);
                 self.consume(&mut value);
                 self.cx.note_types_in(value.ty, span);
-                let target = self.declare_names(names, value.ty, !is_const, span);
+                let target = self.declare_names(names, flat, value.ty, !is_const, span);
                 let kind = ExprKind::Unpack {
                     target,
                     value: Box::new(value),
@@ -1086,8 +1093,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 }
             }
             StatementKind::Expression(expr) => {
-                self.statement = expr.span;
+                let outer = self.statement.replace(expr.span);
                 let value = self.expr(expr, None);
+                self.statement = outer;
                 if matches!(self.cx.types.kind(value.ty), TyKind::Result(..)) {
                     let fallible = matches!(self.cx.types.kind(self.ret), TyKind::Result(..));
                     let end = Span::new(expr.span.end, expr.span.end);
@@ -1207,10 +1215,22 @@ impl<'c, 'a> FnCx<'c, 'a> {
             };
             let counter = (int(start) && int(end)).then(|| self.counter_var(iterable.span));
             let (start, end) = self.operands(start, end, counter);
-            let ty = match (start.ty, end.ty) {
+            if self.literal_default(start.ty) == Some(Types::I32)
+                && self.literal_default(end.ty) == Some(Types::I32)
+            {
+                self.fits(start.ty, end.ty, true);
+            }
+            let (a, b) = (self.resolve(start.ty), self.resolve(end.ty));
+            let ty = match (a, b) {
                 (a, b) if self.cx.types.is_error(a) || self.cx.types.is_error(b) => Types::ERROR,
                 (a, b) if a == b && Some(a) == counter => a,
-                (a, b) if a == b && self.cx.types.as_int(a).is_some() => a,
+                (a, b)
+                    if a == b
+                        && (self.cx.types.as_int(a).is_some()
+                            || self.literal_default(a) == Some(Types::I32)) =>
+                {
+                    a
+                }
                 (a, b) => {
                     let (a, b) = (self.ty(a), self.ty(b));
                     self.error(
@@ -1356,24 +1376,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         walk: &Walk,
         body: &Block,
     ) -> Option<(Stmt, Place, Block)> {
-        let ExpressionKind::Call { function, .. } = &iterable.kind else {
-            return None;
-        };
-        let ExpressionKind::Get { name, .. } = &function.kind else {
-            return None;
-        };
-        let Place::Temp(call) = &walk.seq else {
-            return None;
-        };
-        let ExprKind::Call(_, args) = &call.kind else {
-            return None;
-        };
-        let [list, keep] = &args[..] else {
-            return None;
-        };
-        let TyKind::Slice(elem) = *self.cx.types.kind(list.ty) else {
-            return None;
-        };
+        let (name, list, keep, elem) = fused_call(&self.cx.types, iterable, walk)?;
         let ExprKind::Struct(fields) = &keep.kind else {
             return None;
         };
@@ -1440,31 +1443,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
         walk: &Walk,
         body: &Block,
     ) -> Option<Vec<Stmt>> {
-        let ExpressionKind::Call { function, .. } = &iterable.kind else {
-            return None;
-        };
-        let ExpressionKind::Get { name, .. } = &function.kind else {
-            return None;
-        };
+        let (name, list, k, elem) = fused_call(&self.cx.types, iterable, walk)?;
         let kind = [
             "combinations",
             "combinations_with_replacement",
             "permutations",
         ]
         .iter()
-        .position(|n| n == name)?;
-        let Place::Temp(call) = &walk.seq else {
-            return None;
-        };
-        let ExprKind::Call(_, args) = &call.kind else {
-            return None;
-        };
-        let [list, k] = &args[..] else {
-            return None;
-        };
-        let TyKind::Slice(elem) = *self.cx.types.kind(list.ty) else {
-            return None;
-        };
+        .position(|&n| n == name)?;
         let read = reads(&mut list.clone());
         if read.is_empty() || block_effects(self.cx, &mut body.clone(), &read) {
             return None;
@@ -1582,14 +1568,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
     /// elements, whether the loop may write them, and whether it walks a
     /// map or a set, by the list of their entries.
     fn sequence(&mut self, iterable: &Expression) -> (Place, Ty, bool, Walked) {
-        let (inner, mut writable) = match &iterable.kind {
+        let (inner, mut writable, explicit) = match &iterable.kind {
             ExpressionKind::BorrowRefMut(inner)
                 if !matches!(inner.kind, ExpressionKind::Slice { .. }) =>
             {
-                (inner.as_ref(), true)
+                (inner.as_ref(), true, true)
             }
-            ExpressionKind::BorrowRef(inner) => (inner.as_ref(), false),
-            _ => (iterable, false),
+            ExpressionKind::BorrowRef(inner) => (inner.as_ref(), false, true),
+            _ => (iterable, false, false),
         };
         let (place, ty) = self.place(inner);
         let through_var = matches!(
@@ -1597,7 +1583,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             TyKind::RefMut(_) | TyKind::SliceMut(_)
         );
         let seq = self.through_ref(place, ty, inner.span);
-        if through_var && std::ptr::eq(inner, iterable) {
+        if through_var && !explicit {
             writable = true;
         } else if writable && !through_var {
             self.require_mutable(&seq.0, inner, iterable.span);
@@ -1648,30 +1634,55 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
-    /// The type `names` declare when each name has one written.
-    fn names_type(&mut self, names: &Names) -> Option<Ty> {
+    /// Resolve each written type annotation in `names` once, recording each
+    /// leaf in pre-order in `flat` and returning the whole type when every
+    /// part has one.
+    fn resolve_name_types(
+        &mut self,
+        names: &Names,
+        span: Span,
+        flat: &mut Vec<Option<Ty>>,
+    ) -> Option<Ty> {
         match names {
             Names::One(_, Some(spec)) => {
-                let scope = self.scope.clone();
-                Some(self.cx.resolve_type(spec, &scope, Span::default()))
+                let ty = self.resolve_type(spec, span);
+                flat.push(Some(ty));
+                Some(ty)
             }
-            Names::One(_, None) | Names::Skip => None,
+            Names::One(_, None) => {
+                flat.push(None);
+                None
+            }
+            Names::Skip => None,
             Names::Tuple(names) => {
-                let parts = names
-                    .iter()
-                    .map(|names| self.names_type(names))
-                    .collect::<Option<Vec<Ty>>>()?;
-                Some(self.cx.types.intern(TyKind::Tuple(parts)))
+                let mut parts = Vec::with_capacity(names.len());
+                let mut all = true;
+                for name in names {
+                    match self.resolve_name_types(name, span, flat) {
+                        Some(ty) => parts.push(ty),
+                        None => all = false,
+                    }
+                }
+                all.then(|| self.cx.types.intern(TyKind::Tuple(parts)))
             }
         }
     }
 
     /// The parts of a tuple of type `ty` that `names` declare, `mutable`
     /// for `var`, each checked against its written type.
-    fn declare_names(&mut self, names: &[Names], ty: Ty, mutable: bool, span: Span) -> Unpack {
-        self.unpack(names, ty, span, &mut |fx, names, name, part| {
-            if let Some(want) = fx.names_type(names)
+    fn declare_names(
+        &mut self,
+        names: &[Names],
+        resolved: Vec<Option<Ty>>,
+        ty: Ty,
+        mutable: bool,
+        span: Span,
+    ) -> Unpack {
+        let mut resolved = resolved.into_iter();
+        self.unpack(names, ty, span, &mut |fx, _, name, part| {
+            if let Some(want) = resolved.next().flatten()
                 && want != part
+                && !fx.cx.types.is_error(want)
                 && !fx.cx.types.is_error(part)
             {
                 let (want, got) = (fx.ty(want), fx.ty(part));
@@ -1832,10 +1843,9 @@ fn reads(expr: &mut Expr) -> Vec<LocalId> {
     found
 }
 
-/// Whether `expr`, or anything inside it, may change what `watched` hold or
-/// do more than compute a value: a call, printing, an assert, assembly, a
-/// write to one of them or through a reference, or a `&var` to one of them.
-/// With nothing watched, any write outside the locals of its own body.
+/// When `watched` is non-empty, whether `expr` writes or mutably borrows any
+/// local in `watched` (or writes through a pointer). When `watched` is empty,
+/// whether `expr` performs any side effect or write at all.
 fn effects(cx: &Checker, expr: &mut Expr, watched: &[LocalId]) -> bool {
     let hit = |place: &Place| match place.root() {
         Some(root) => watched.is_empty() || watched.contains(&root),
@@ -1901,23 +1911,35 @@ fn effects(cx: &Checker, expr: &mut Expr, watched: &[LocalId]) -> bool {
 
 /// [`effects`] for each statement of `block`, the places a `for` takes
 /// tuples apart into included.
-fn block_effects(cx: &Checker, block: &mut Block, watched: &[LocalId]) -> bool {
-    let hit = |place: &Place| {
-        place
-            .root()
-            .is_none_or(|root| watched.is_empty() || watched.contains(&root))
+fn fused_call<'a>(
+    types: &Types,
+    iterable: &'a Expression,
+    walk: &'a Walk,
+) -> Option<(&'a str, &'a Expr, &'a Expr, Ty)> {
+    let ExpressionKind::Call { function, .. } = &iterable.kind else {
+        return None;
     };
+    let ExpressionKind::Get { name, .. } = &function.kind else {
+        return None;
+    };
+    let Place::Temp(call) = &walk.seq else {
+        return None;
+    };
+    let ExprKind::Call(_, args) = &call.kind else {
+        return None;
+    };
+    let [list, arg] = &args[..] else {
+        return None;
+    };
+    let TyKind::Slice(elem) = *types.kind(list.ty) else {
+        return None;
+    };
+    Some((name, list, arg, elem))
+}
+
+fn block_effects(cx: &Checker, block: &mut Block, watched: &[LocalId]) -> bool {
     let mut found = false;
     for stmt in &mut block.stmts {
-        if let StmtKind::ForEach { walks, .. } = &stmt.kind
-            && walks.iter().any(|walk| {
-                walk.unpack
-                    .as_ref()
-                    .is_some_and(|u| stores(u).into_iter().any(hit))
-            })
-        {
-            return true;
-        }
         let mut one = Block {
             stmts: vec![stmt.clone()],
         };

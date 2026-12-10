@@ -1,0 +1,42 @@
+status: compile error
+-- stderr
+Error: Cannot change 's' while 'r' still refers into it
+   ╭─[ tests/ui/references/slice_and_tuple_param_loans.zr:7:5 ]
+   │
+ 6 │     const r = &s[0][0];
+   │               ────┬───
+   │                   ╰───── 'r' borrows here
+ 7 │     grow_slice(s);
+   │     ──────┬──────
+   │           ╰──────── this can free or move what 'r' points at
+ 8 │     return *r;
+   │             ┬
+   │             ╰── 'r' is used later here
+   │
+   │ Help: finish with 'r' before this, or keep a copy of the value instead of a reference into 's'
+───╯
+Error: Cannot store a reference into 'x', which ends with this function
+    ╭─[ tests/ui/references/slice_and_tuple_param_loans.zr:17:16 ]
+    │
+ 17 │     put_ref(s, &x);
+    │                ─┬
+    │                 ╰── this refers into 'x'
+    │
+    │ Help: store a copy of the value, or a reference into something that outlives the function
+────╯
+Error: Cannot change 'p' while 'r' still refers into it
+    ╭─[ tests/ui/references/slice_and_tuple_param_loans.zr:26:5 ]
+    │
+ 25 │     const r = &(*p.0)[0];
+    │               ─────┬────
+    │                    ╰────── 'r' borrows here
+ 26 │     grow_pair(p);
+    │     ──────┬─────
+    │           ╰─────── this can free or move what 'r' points at
+ 27 │     return *r;
+    │             ┬
+    │             ╰── 'r' is used later here
+    │
+    │ Help: finish with 'r' before this, or keep a copy of the value instead of a reference into 'p'
+────╯
+[-] Error: aborting due to previous error

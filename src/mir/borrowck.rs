@@ -86,7 +86,12 @@ impl Loan {
     }
 }
 
-type Fact = (Local, usize, bool);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Fact {
+    holder: Local,
+    loan: usize,
+    deep: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -274,9 +279,8 @@ fn flows_of(body: &Body, program: &Program, flows: &[Vec<u64>]) -> Vec<u64> {
                     store(&mut made, Some(origins), RETURN, value);
                 }
                 if let Some(dest) = dest.as_ref().filter(|dest| holds(dest)) {
-                    let pointer = dest
-                        .projection
-                        .contains(&Projection::Deref)
+                    let pointer = body
+                        .through_pointer(program, dest)
                         .then(|| made[dest.local.0 as usize]);
                     store(&mut made, pointer, dest.local, all);
                 }
@@ -296,9 +300,8 @@ fn flows_of(body: &Body, program: &Program, flows: &[Vec<u64>]) -> Vec<u64> {
                 for (target, _) in accesses.iter().filter(|(place, role)| {
                     matches!(role, Role::Write | Role::Realloc) && holds(place)
                 }) {
-                    let pointer = target
-                        .projection
-                        .contains(&Projection::Deref)
+                    let pointer = body
+                        .through_pointer(program, target)
                         .then(|| made[target.local.0 as usize]);
                     store(&mut made, pointer, target.local, value);
                 }
@@ -408,6 +411,7 @@ struct Cx<'a> {
     effects: &'a [Vec<Effect>],
     changes: &'a HashMap<Ty, Vec<bool>>,
     loans: Vec<Loan>,
+    seeded: usize,
     made: HashMap<(usize, usize), usize>,
     moves: Vec<(Local, Span)>,
     moves_at: HashMap<(usize, usize), Vec<usize>>,
@@ -444,6 +448,7 @@ impl<'a> Cx<'a> {
             effects,
             changes,
             loans: Vec::new(),
+            seeded: 0,
             made: HashMap::new(),
             moves: Vec::new(),
             moves_at: HashMap::new(),
@@ -462,26 +467,23 @@ impl<'a> Cx<'a> {
             reported: HashSet::new(),
             errors: Vec::new(),
         };
-        for arg in 1..=body.arg_count {
+        for (arg, decl) in body
+            .locals
+            .iter()
+            .enumerate()
+            .take(body.arg_count + 1)
+            .skip(1)
+        {
             let local = Local(arg as u32);
-            let ty = body.locals[arg].ty;
-            if let Some(pointee) = program.types.referent(ty) {
-                let place = Place::local(local).project(Projection::Deref);
-                let path = Path {
-                    root: local,
-                    steps: vec![Step::Deref],
-                    ty: pointee,
-                    deep: false,
-                    anchor: None,
-                };
-                cx.start.insert((local, cx.loans.len(), false));
-                let mutable = matches!(program.types.kind(ty), TyKind::RefMut(_));
-                cx.loans.push(Loan {
-                    paths: vec![path],
-                    ..Loan::new(place, mutable, body.span, None)
-                });
-            }
+            cx.seed_loans(
+                local,
+                decl.ty,
+                Place::local(local),
+                Vec::new(),
+                &mut Vec::new(),
+            );
         }
+        cx.seeded = cx.loans.len();
         cx.holders = body
             .locals
             .iter()
@@ -495,7 +497,7 @@ impl<'a> Cx<'a> {
                 let place = match rvalue {
                     Rvalue::AddressOf(place) if cx.is_ref(dest) => place.clone(),
                     Rvalue::VecGet(place, _) | Rvalue::SlotRef(place, _) => {
-                        place.clone().project(Projection::Index(RETURN))
+                        place.clone().project(Projection::Index(None))
                     }
                     _ => continue,
                 };
@@ -515,6 +517,164 @@ impl<'a> Cx<'a> {
             }
         }
         cx
+    }
+
+    fn seed_loans(
+        &mut self,
+        root: Local,
+        ty: Ty,
+        place: Place,
+        steps: Vec<Step>,
+        seen: &mut Vec<Ty>,
+    ) {
+        if !self.has(ty, Part::Ref) {
+            return;
+        }
+        match self.kind(ty) {
+            TyKind::Ref(pointee) | TyKind::RefMut(pointee) => {
+                let pointee = *pointee;
+                let mutable = matches!(self.kind(ty), TyKind::RefMut(_));
+                let mut steps = steps;
+                steps.push(Step::Deref);
+                let path = Path {
+                    root,
+                    steps,
+                    ty: pointee,
+                    deep: false,
+                    anchor: None,
+                };
+                self.start.insert(Fact {
+                    holder: root,
+                    loan: self.loans.len(),
+                    deep: false,
+                });
+                self.loans.push(Loan {
+                    paths: vec![path],
+                    ..Loan::new(
+                        place.project(Projection::Deref),
+                        mutable,
+                        self.body.span,
+                        None,
+                    )
+                });
+                return;
+            }
+            TyKind::Slice(elem) | TyKind::SliceMut(elem) => {
+                let elem = *elem;
+                let mutable = matches!(self.kind(ty), TyKind::SliceMut(_));
+                let mut steps = steps;
+                steps.push(Step::Deref);
+                let path = Path {
+                    root,
+                    steps,
+                    ty: elem,
+                    deep: false,
+                    anchor: None,
+                };
+                self.start.insert(Fact {
+                    holder: root,
+                    loan: self.loans.len(),
+                    deep: false,
+                });
+                self.loans.push(Loan {
+                    paths: vec![path],
+                    ..Loan::new(
+                        place.project(Projection::Index(None)),
+                        mutable,
+                        self.body.span,
+                        None,
+                    )
+                });
+                return;
+            }
+            _ => {}
+        }
+        if seen.contains(&ty) {
+            return;
+        }
+        seen.push(ty);
+        match self.kind(ty).clone() {
+            TyKind::Tuple(parts) => {
+                for (i, part) in parts.into_iter().enumerate() {
+                    let mut steps = steps.clone();
+                    steps.push(Step::Field(i as u32));
+                    self.seed_loans(
+                        root,
+                        part,
+                        place.clone().project(Projection::Field(i as u32)),
+                        steps,
+                        seen,
+                    );
+                }
+            }
+            TyKind::Vec(elem) | TyKind::Array(elem, _) => {
+                let heap = matches!(self.kind(ty), TyKind::Vec(_));
+                let mut steps = steps;
+                steps.push(Step::Index { heap });
+                self.seed_loans(
+                    root,
+                    elem,
+                    place.project(Projection::Index(None)),
+                    steps,
+                    seen,
+                );
+            }
+            TyKind::Optional(inner) | TyKind::Result(inner) => {
+                let mut steps = steps;
+                steps.push(Step::Variant(1));
+                self.seed_loans(
+                    root,
+                    inner,
+                    place.project(Projection::Field(1)),
+                    steps,
+                    seen,
+                );
+            }
+            TyKind::Adt(..) | TyKind::Closure(_) => {
+                if let Some(layout) = self.program.structs.get(&ty) {
+                    for (i, &field) in layout.fields.iter().enumerate() {
+                        let mut steps = steps.clone();
+                        steps.push(Step::Field(i as u32));
+                        self.seed_loans(
+                            root,
+                            field,
+                            place.clone().project(Projection::Field(i as u32)),
+                            steps,
+                            seen,
+                        );
+                    }
+                } else if let Some(layout) = self.program.enums.get(&ty) {
+                    for (v, fields) in layout.variants.iter().enumerate() {
+                        for (i, &field) in fields.iter().enumerate() {
+                            let mut steps = steps.clone();
+                            steps.push(Step::Variant(v as u32));
+                            steps.push(Step::Field(i as u32));
+                            let next = place
+                                .clone()
+                                .project(Projection::Downcast(v as u32))
+                                .project(Projection::Field(i as u32));
+                            self.seed_loans(root, field, next, steps, seen);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        seen.pop();
+    }
+
+    fn matches_seeded(&self, loan: usize, path: &Path) -> bool {
+        if loan >= self.seeded || path.steps.is_empty() {
+            return true;
+        }
+        let target = &self.loans[loan].paths[0];
+        target.root != path.root
+            || (target.steps.len() >= path.steps.len()
+                && path
+                    .steps
+                    .iter()
+                    .zip(&target.steps)
+                    .all(|(a, b)| same(*a, *b)))
     }
 
     fn run(&mut self) {
@@ -587,13 +747,7 @@ impl<'a> Cx<'a> {
     /// Whether `place` is reached through a pointer its local holds: a
     /// reference followed, or an element of a slice.
     fn through_pointer(&self, place: &Place) -> bool {
-        let mut ty = self.body.locals[place.local.0 as usize].ty;
-        let mut variant = None;
-        place.projection.iter().any(|&projection| {
-            let step = self.step(ty, projection, variant.is_some());
-            ty = self.program.project_ty(ty, projection, &mut variant);
-            step == Step::Deref
-        })
+        self.body.through_pointer(self.program, place)
     }
 
     /// Whether `role` on `place` gives its whole local a new value or ends it.
@@ -677,18 +831,25 @@ impl<'a> Cx<'a> {
     fn alive(&self, facts: &BTreeSet<Fact>, live: &BTreeSet<Local>) -> BTreeSet<Fact> {
         let mut kept: BTreeSet<Fact> = facts
             .iter()
-            .filter(|fact| live.contains(&fact.0) || self.behind.contains_key(&(fact.0, fact.1)))
+            .filter(|fact| {
+                live.contains(&fact.holder) || self.behind.contains_key(&(fact.holder, fact.loan))
+            })
             .copied()
             .collect();
         let mut work: Vec<Fact> = kept.iter().copied().collect();
-        while let Some((_, loan, _)) = work.pop() {
+        while let Some(Fact { loan, .. }) = work.pop() {
             for path in &self.loans[loan].paths {
                 if path.steps.contains(&Step::Deref) {
                     continue;
                 }
                 for (held, deep) in Self::held(facts, path.root) {
-                    if kept.insert((path.root, held, deep)) {
-                        work.push((path.root, held, deep));
+                    let next = Fact {
+                        holder: path.root,
+                        loan: held,
+                        deep,
+                    };
+                    if kept.insert(next) {
+                        work.push(next);
                     }
                 }
             }
@@ -745,9 +906,19 @@ impl<'a> Cx<'a> {
 
     /// The loans `local` may hold.
     fn held(facts: &BTreeSet<Fact>, local: Local) -> Vec<(usize, bool)> {
+        let low = Fact {
+            holder: local,
+            loan: 0,
+            deep: false,
+        };
+        let high = Fact {
+            holder: local,
+            loan: usize::MAX,
+            deep: true,
+        };
         facts
-            .range((local, 0, false)..=(local, usize::MAX, true))
-            .map(|&(_, loan, deep)| (loan, deep))
+            .range(low..=high)
+            .map(|&fact| (fact.loan, fact.deep))
             .collect()
     }
 
@@ -774,7 +945,10 @@ impl<'a> Cx<'a> {
                         let held = Self::held(facts, path.root);
                         let pointed: Vec<Path> = held
                             .into_iter()
-                            .filter(|&(loan, _)| !self.behind.contains_key(&(path.root, loan)))
+                            .filter(|&(loan, _)| {
+                                !self.behind.contains_key(&(path.root, loan))
+                                    && self.matches_seeded(loan, &path)
+                            })
                             .flat_map(|(loan, deep)| {
                                 self.loans[loan].paths.iter().map(move |p| inside(p, deep))
                             })
@@ -801,7 +975,11 @@ impl<'a> Cx<'a> {
         self.canonical(place, facts)
             .iter()
             .filter(|path| !path.steps.contains(&Step::Deref))
-            .flat_map(|path| Self::held(facts, path.root))
+            .flat_map(|path| {
+                Self::held(facts, path.root)
+                    .into_iter()
+                    .filter(move |&(loan, _)| self.matches_seeded(loan, path))
+            })
             .collect()
     }
 
@@ -911,7 +1089,7 @@ impl<'a> Cx<'a> {
         carried: Vec<(usize, bool)>,
     ) -> Vec<(usize, bool)> {
         if let Some(local) = dest.as_local() {
-            facts.retain(|fact| fact.0 != local);
+            facts.retain(|fact| fact.holder != local);
         }
         if carried.is_empty() || !self.has(self.ty(dest), Part::Ref) {
             return Vec::new();
@@ -947,7 +1125,11 @@ impl<'a> Cx<'a> {
                         .or_insert_with(|| path.clone());
                 }
             }
-            facts.extend(carried.iter().map(|&(loan, deep)| (path.root, loan, deep)));
+            facts.extend(carried.iter().map(|&(loan, deep)| Fact {
+                holder: path.root,
+                loan,
+                deep,
+            }));
         }
         escaped
     }
@@ -1072,8 +1254,17 @@ impl<'a> Cx<'a> {
                 let carried = self.carried_operand(item, facts);
                 self.store(facts, vec, carried)
             }
+            StatementKind::VecExtend(vec, item) => {
+                let ty = self.ty(vec);
+                let carried = self
+                    .reached(self.carried_operand(item, facts), facts, false)
+                    .into_iter()
+                    .filter(|&(loan, _)| self.may_point_into(ty, loan))
+                    .collect();
+                self.store(facts, vec, carried)
+            }
             StatementKind::StorageDead(local) => {
-                facts.retain(|fact| fact.0 != *local);
+                facts.retain(|fact| fact.holder != *local);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -1126,9 +1317,9 @@ impl<'a> Cx<'a> {
                 let before = std::mem::replace(&mut self.loans[derived].paths, paths);
                 self.grew |= !before.is_empty();
             }
-            self.loans[derived].multi |= live.iter().any(|&(holder, held, _)| {
-                Some(holder) != dest.as_local()
-                    && self.loans[held]
+            self.loans[derived].multi |= live.iter().any(|&fact| {
+                Some(fact.holder) != dest.as_local()
+                    && self.loans[fact.loan]
                         .paths
                         .iter()
                         .any(|path| path.anchor.as_ref().is_some_and(|a| a.0 == derived))
@@ -1400,14 +1591,11 @@ impl<'a> Cx<'a> {
                     .any(|(j, other)| j != i && other.contains(&loan));
                 let live: Vec<Fact> = live
                     .iter()
-                    .filter(|fact| fact.1 != loan || shared)
-                    .filter(|fact| frees || !self.readers.values().any(|&r| r == fact.1))
-                    .map(|&(holder, other, deep)| {
-                        (
-                            holder,
-                            other,
-                            deep || carried.iter().flatten().any(|&c| c == other),
-                        )
+                    .filter(|fact| fact.loan != loan || shared)
+                    .filter(|fact| frees || !self.readers.values().any(|&r| r == fact.loan))
+                    .map(|&fact| Fact {
+                        deep: fact.deep || carried.iter().flatten().any(|&c| c == fact.loan),
+                        ..fact
                     })
                     .collect();
                 let call = self.span(at.0, at.1);
@@ -1434,7 +1622,7 @@ impl<'a> Cx<'a> {
         at: (usize, usize),
         span: Span,
     ) {
-        for &(holder, loan, deep) in live {
+        for &Fact { holder, loan, deep } in live {
             if self.reported.contains(&loan) {
                 continue;
             }
@@ -1532,7 +1720,8 @@ impl<'a> Cx<'a> {
             a.len() <= b.len() && a.iter().zip(b).all(|(x, y)| same(*x, *y))
         };
         if rule == Rule::Move {
-            return prefix(q, l) || prefix(l, q);
+            return (prefix(q, l) && !l[q.len()..].contains(&Step::Deref))
+                || (prefix(l, q) && !q[l.len()..].contains(&Step::Deref));
         }
         let step = |s: &Step| match rule {
             Rule::Variant => matches!(s, Step::Variant(_)),
@@ -1544,22 +1733,33 @@ impl<'a> Cx<'a> {
         };
         if prefix(q, l) {
             let rest = &l[q.len()..];
-            if rest.first() == Some(&Step::Deref)
-                && self.program.types.referent(accessed.ty).is_some()
-            {
-                return false;
-            }
-            if rest.contains(&Step::Deref)
-                && !deep
-                && !self
-                    .program
-                    .stores(accessed.ty, loan.ty, false, true, &mut Vec::new())
-            {
-                return false;
+            if let Some(deref) = rest.iter().rposition(|&s| s == Step::Deref) {
+                if rule == Rule::Variant
+                    || deref == 0
+                        && matches!(
+                            self.kind(accessed.ty),
+                            TyKind::Ref(_)
+                                | TyKind::RefMut(_)
+                                | TyKind::Slice(_)
+                                | TyKind::SliceMut(_)
+                        )
+                {
+                    return false;
+                }
+                if !deep
+                    && (!self.program.writes(accessed.ty, &mut Vec::new())
+                        || !self
+                            .program
+                            .stores(accessed.ty, loan.ty, false, true, &mut Vec::new()))
+                {
+                    return false;
+                }
+                let tail = &rest[deref + 1..];
+                return tail.iter().any(step) || (deep && self.has(loan.ty, below));
             }
             return rest.iter().any(step) || (deep && self.has(loan.ty, below));
         }
-        deep && prefix(l, q) && self.has(accessed.ty, below)
+        deep && prefix(l, q) && !q[l.len()..].contains(&Step::Deref) && self.has(accessed.ty, below)
     }
 
     /// Whether the drop ending block `b`, of `place`, drops its old value
@@ -1612,7 +1812,7 @@ impl<'a> Cx<'a> {
 
     /// A local that ends while a loan into its own storage is live.
     fn check_dead(&mut self, local: Local, live: &[Fact], at: (usize, usize)) {
-        for &(holder, loan, _) in live {
+        for &Fact { holder, loan, .. } in live {
             let inside = self.loans[loan]
                 .paths
                 .iter()
@@ -1700,12 +1900,16 @@ impl<'a> Cx<'a> {
     /// The local to name as holding `loan`: `holder`, or a named one live
     /// with it other than `root`, the local the access reaches.
     fn best_holder(&self, loan: usize, holder: Local, root: Local, live: &[Fact]) -> Local {
-        if holder != root && self.name(holder).is_some() {
+        let named = |local: Local| {
+            let decl = &self.body.locals[local.0 as usize];
+            decl.name.is_some() || decl.looped
+        };
+        if holder != root && named(holder) {
             return holder;
         }
         live.iter()
-            .find(|fact| fact.1 == loan && fact.0 != root && self.name(fact.0).is_some())
-            .map_or(holder, |fact| fact.0)
+            .find(|fact| fact.loan == loan && fact.holder != root && named(fact.holder))
+            .map_or(holder, |fact| fact.holder)
     }
 
     /// How a message names where `path` leads: by its local, or in a
@@ -1720,9 +1924,10 @@ impl<'a> Cx<'a> {
     }
 
     fn describe(&self, local: Local, unnamed: &str) -> String {
-        match self.name(local) {
-            Some("for") => "the loop".to_string(),
+        let decl = &self.body.locals[local.0 as usize];
+        match decl.name.as_deref() {
             Some(name) => format!("'{name}'"),
+            None if decl.looped => "the loop".to_string(),
             None => unnamed.to_string(),
         }
     }
@@ -1733,8 +1938,8 @@ impl<'a> Cx<'a> {
         let (b, at) = self.next_use(at, holder)?;
         let span = self.span(b, at);
         let who = match self.name(holder) {
-            Some(name) if name != "for" => format!("'{name}' is"),
-            _ => "it is".to_string(),
+            Some(name) => format!("'{name}' is"),
+            None => "it is".to_string(),
         };
         let note = match span.end <= error.start {
             true => format!("{who} used here in the next turn of the loop"),
@@ -1783,6 +1988,20 @@ impl<'a> Cx<'a> {
 }
 
 impl Body {
+    fn through_pointer(&self, program: &Program, place: &Place) -> bool {
+        let mut ty = self.locals[place.local.0 as usize].ty;
+        let mut variant = None;
+        place.projection.iter().any(|&projection| {
+            let deref = matches!(
+                (projection, program.types.kind(ty)),
+                (Projection::Deref, _)
+                    | (Projection::Index(_), TyKind::Slice(_) | TyKind::SliceMut(_))
+            );
+            ty = program.project_ty(ty, projection, &mut variant);
+            deref
+        })
+    }
+
     /// The places statement `at` of block `b` (its terminator, past the
     /// statements) touches, and how, in the order it does.
     fn accesses(&self, b: usize, at: usize) -> Vec<(Place, Role)> {
@@ -1841,6 +2060,10 @@ impl Body {
             StatementKind::Asm(asm) => {
                 out.extend(asm.outputs.iter().map(|place| (place.clone(), Role::Write)))
             }
+            StatementKind::Print {
+                to: super::Sink::Text(place),
+                ..
+            } => out.push((place.clone(), Role::Realloc)),
             StatementKind::CopyBytes(..)
             | StatementKind::SimdStore(..)
             | StatementKind::Flush

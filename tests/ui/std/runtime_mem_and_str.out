@@ -1,0 +1,5 @@
+status: exit 0
+-- stdout
+true true true
+0 7 12 true ["a", "", "b", ""]
+40.0 42

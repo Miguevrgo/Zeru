@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, c_void};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use crate::ast::{Program, StatementKind};
 use crate::check::Checker;
@@ -36,10 +37,14 @@ pub fn status(colour: &str, icon: char, verb: &str, detail: impl std::fmt::Displ
 /// The standard library: `ZERU_STD_PATH`, or else the one beside the
 /// compiler, so a compiler always reads the std it was released with.
 pub(crate) fn std_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("ZERU_STD_PATH") {
-        return Some(path.into());
-    }
-    std_beside(&std::env::current_exe().ok()?)
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        if let Some(path) = std::env::var_os("ZERU_STD_PATH") {
+            return Some(path.into());
+        }
+        std_beside(&std::env::current_exe().ok()?)
+    })
+    .clone()
 }
 
 /// The `std` directory in the closest directory above `exe` that has one:
@@ -114,9 +119,8 @@ fn analyze(
     Ok((sources, analysis))
 }
 
-/// Check `path` as `compile` would, without generating code, and report its
-/// errors, or else its warnings, as text or, for editors, as one JSON object
-/// per line.
+/// Check `path` (including `#test` blocks and without requiring `main`) without
+/// generating code, reporting errors or warnings as text or JSON lines.
 pub fn check(path: &Path, json: bool) -> Result<(), CompileError> {
     let (sources, analysis) = analyze(path, SafetyMode::Debug, false, true)?;
     let (errors, failed) = match analysis {
@@ -216,7 +220,6 @@ pub fn compile(
         false => stem.to_string(),
     };
     let build_dir = Path::new("build");
-    std::fs::create_dir_all(build_dir)?;
     let ir_path = build_dir.join(format!("{name}.ll"));
     let object_path = build_dir.join(format!("{name}.o"));
     let exe_path = build_dir.join(name);
@@ -259,17 +262,18 @@ pub fn compile(
         &program, &bodies, &context, &module, &sources, mode, &machine,
     );
     module.verify()?;
-    if keep_ir {
-        module.print_to_file(&ir_path)?;
-    }
 
     let options = PassBuilderOptions::create();
     options.set_loop_slp_vectorization(mode != SafetyMode::Debug);
     module.run_passes(mode.passes(), &machine, options)?;
+    std::fs::create_dir_all(build_dir)?;
+    if keep_ir {
+        module.print_to_file(&ir_path)?;
+    }
     machine.write_to_file(&module, FileType::Object, &object_path)?;
     rejected.dedup();
     if !rejected.is_empty() {
-        std::fs::remove_file(object_path)?;
+        let _ = std::fs::remove_file(object_path);
         return Err(CompileError::Rejected(rejected.join("\n")));
     }
     let link = Command::new("cc")
@@ -277,8 +281,9 @@ pub fn compile(
         .arg("-o")
         .arg(&exe_path)
         .args(["-nostdlib", "-static", "-no-pie"])
-        .status()?;
-    std::fs::remove_file(object_path)?;
+        .status();
+    let _ = std::fs::remove_file(object_path);
+    let link = link?;
     if !link.success() {
         return Err(CompileError::Link(link));
     }
@@ -358,9 +363,13 @@ pub fn test(
 fn load(path: &Path, user_code: &str, tests: bool) -> (Sources, Vec<SourceModule>, Vec<ZeruError>) {
     let mut sources = Sources::default();
     let mut errors = Vec::new();
+    let builtin_disk = std::env::var_os("ZERU_STD_PATH")
+        .and_then(|dir| std::fs::read_to_string(Path::new(&dir).join("builtin.zr")).ok());
     let prelude = parse_file(
         Path::new("std/builtin.zr"),
-        include_str!("../std/builtin.zr"),
+        builtin_disk
+            .as_deref()
+            .unwrap_or(include_str!("../std/builtin.zr")),
         &mut sources,
         &mut errors,
         false,
@@ -474,6 +483,11 @@ fn load(path: &Path, user_code: &str, tests: bool) -> (Sources, Vec<SourceModule
 
 /// The modules beside the root file, as an import names them.
 fn local_modules(dir: &Path) -> Vec<String> {
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
     let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
     files
         .filter_map(|entry| {
@@ -496,12 +510,44 @@ fn imports(program: &Program) -> Vec<(String, Span)> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn std_is_found_above_the_compiler() {
         let exe = std::env::current_exe().unwrap();
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         assert_eq!(super::std_beside(&exe), Some(repo.join("std")));
+    }
+
+    #[test]
+    fn std_modules_check() {
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let std_dir = repo.join("std");
+        let mut imports = String::new();
+        fn collect(base: &std::path::Path, dir: &std::path::Path, out: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(base, &path, out);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("zr") {
+                    let rel = path.strip_prefix(base).unwrap().with_extension("");
+                    let name = rel.to_str().unwrap().replace('/', ".");
+                    if name != "builtin" {
+                        out.push_str(&format!("import std.{name};\n"));
+                    }
+                }
+            }
+        }
+        collect(&std_dir, &std_dir, &mut imports);
+        imports.push_str("fn main() {}\n");
+        let (sources, modules, errors) = super::load(Path::new("std_check.zr"), &imports, false);
+        assert!(errors.is_empty(), "{errors:?}");
+        let items = super::Items::collect(&modules, &sources);
+        let mut program = super::Checker::new(&items, &sources, 16)
+            .check_all_std()
+            .expect("all stdlib modules check cleanly");
+        let bodies = crate::mir::build(&mut program, &sources, super::SafetyMode::Debug)
+            .expect("std MIR builds");
+        assert!(!bodies.is_empty());
     }
 }

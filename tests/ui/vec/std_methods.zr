@@ -49,4 +49,6 @@ fn main() {
     println("[{}] [{}]", words.join(", "), e.map(fn(x) "n").join("-"));
     const letters: Array<str, 3> = ["x", "y", "z"];
     println("{} {}", letters.join(""), words[1..].join("/"));
+    const owned = Vec[String.from("pear"), String.from("apple"), String.from("fig")];
+    println("{} {}", owned.min().unwrap(), owned.max().unwrap());
 }

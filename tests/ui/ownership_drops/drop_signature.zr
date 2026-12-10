@@ -15,4 +15,9 @@ struct C {
         return 0;
     }
 }
+struct D {
+    x: i32,
+
+    fn drop<T>(var self) {}
+}
 fn main() {}

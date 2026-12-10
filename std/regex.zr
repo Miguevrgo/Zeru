@@ -21,8 +21,8 @@ const UNSET: usize = usize.MAX;
 // | `\d`, `\w`, `\s` | a digit, a letter, digit or `_`, a space, tab or line break |
 // | `\D`, `\W`, `\S` | any byte that is not one of those |
 // | `\n`, `\t`, `\r` | a line break, a tab, a carriage return |
-// | `x*`, `x+`, `x?` | `x` any number of times, once or more, at most once |
-// | `x{n}`, `x{n,}`, `x{n,m}` | `x` n times, at least n, from n to m (up to 1000) |
+// | `x*`, `x+`, `x?` | `x` any number of times, once or more, at most once (add `?` for shortest match) |
+// | `x{n}`, `x{n,}`, `x{n,m}` | `x` n times, at least n, from n to m (up to 1000; add `?` for shortest match) |
 // | `x|y` | `x`, or else `y` |
 // | `(x)` | `x`, as a group `captures` gives back |
 // | `^`, `$` | the start, the end of the text |
@@ -49,6 +49,7 @@ pub struct Regex {
     groups: usize,
     starts: Array<u64, 4>,
     anywhere: bool,
+    anchored: bool,
 
     // Returns whether the pattern matches somewhere in `text`.
     //
@@ -61,7 +62,7 @@ pub struct Regex {
     // println("{} {}", word.is_match("zeru"), word.is_match("two words")); // true false
     // ```
     pub fn is_match(self, text: str) bool {
-        var run = self.start(0);
+        var run = self.start_slots(0);
         return self.search(&var run, text, 0);
     }
 
@@ -164,7 +165,10 @@ pub struct Regex {
     // What a search needs, keeping the positions of the first `groups`
     // groups besides the whole match.
     fn start(self, groups: usize) Run {
-        const slots = 2 * (groups + 1);
+        return self.start_slots(2 * (groups + 1));
+    }
+
+    fn start_slots(self, slots: usize) Run {
         return Run {
             lists: [Threads.new(self.program.len()), Threads.new(self.program.len())],
             caps: Vec[UNSET; slots],
@@ -202,11 +206,15 @@ pub struct Regex {
     // thread one place in the program, kept in priority order. While no
     // thread is alive, it skips the bytes no match can start with.
     fn search(self, run: &var Run, text: str, from: usize) bool {
+        if self.anchored && from > 0 {
+            return false;
+        }
         var matched = false;
         run.lists[0].clear();
+        const slots = run.caps.len();
         var at = from;
         while at <= text.len() {
-            if !matched {
+            if !matched && (!self.anchored || at == 0) {
                 if run.lists[0].pcs.is_empty() && !self.anywhere {
                     while at < text.len() && !self.accepts_in(&self.starts, text[at]) {
                         at += 1;
@@ -215,20 +223,22 @@ pub struct Regex {
                         return false;
                     }
                 }
-                for slot in 0..run.caps.len() {
+                for slot in 0..slots {
                     run.caps[slot] = UNSET;
                 }
                 self.add(run, 0, 0, at, text.len());
             }
-            if matched && run.lists[0].pcs.is_empty() {
+            if run.lists[0].pcs.is_empty() && (matched || self.anchored) {
                 break;
             }
             run.lists[1].clear();
-            const slots = run.caps.len();
             for k in 0..run.lists[0].pcs.len() {
                 const pc = run.lists[0].pcs[k];
                 const inst = self.program[pc];
                 if inst.op == Op::Match {
+                    if slots == 0 {
+                        return true;
+                    }
                     for slot in 0..slots {
                         run.best[slot] = run.lists[0].slots[k * slots + slot];
                     }
@@ -291,7 +301,9 @@ pub struct Regex {
                 Op::Class | Op::Match => {
                     const threads = &var run.lists[list];
                     threads.pcs.push(job.pc);
-                    threads.slots.extend(run.caps[..]);
+                    if !run.caps.is_empty() {
+                        threads.slots.extend(run.caps[..]);
+                    }
                 }
             }
         }
@@ -302,6 +314,8 @@ pub struct Regex {
     fn find_starts(var self) {
         var seen = Vec[false; self.program.len()];
         var stack: Vec<usize> = Vec[0];
+        var saw_start = false;
+        var unanchored = false;
         while !stack.is_empty() {
             const pc = stack.pop().unwrap();
             if seen[pc] {
@@ -317,13 +331,22 @@ pub struct Regex {
                 }
                 Op::Save => stack.push(pc + 1),
                 Op::Class => {
+                    unanchored = true;
                     for word in 0..4 {
                         self.starts[word] = self.starts[word] | self.classes[inst.x][word];
                     }
                 }
-                Op::Start | Op::End | Op::Match => self.anywhere = true,
+                Op::Start => {
+                    saw_start = true;
+                    self.anywhere = true;
+                }
+                Op::End | Op::Match => {
+                    unanchored = true;
+                    self.anywhere = true;
+                }
             }
         }
+        self.anchored = saw_start && !unanchored;
     }
 
     fn accepts(self, class: usize, byte: u8) bool {
@@ -335,16 +358,21 @@ pub struct Regex {
     }
 }
 
-// Returns `pattern` compiled, or 22 (EINVAL) when it is not a valid pattern:
-// a `(` or `[` left open, a repeat with nothing before it, a count above
-// 1000 or out of order, an unknown escape, groups and repeats nested more
-// than 1000 deep, or a pattern too large.
+// Returns `pattern` compiled.
 //
 // # Errors
+//
+// 22 (EINVAL) when `pattern` is not valid: a `(` or `[` left open, a repeat
+// with nothing before it, a count above 1000 or out of order, an unknown
+// escape, groups and repeats nested more than 1000 deep, or a pattern too
+// large.
+//
+// # Examples
 //
 // ```zeru
 // import std.regex;
 //
+// println("{}", regex::compile("[0-9]+").is_ok()); // true
 // println("{}", regex::compile("(ab").is_err()); // true
 // println("{}", regex::compile("*a").unwrap_err()); // 22
 // ```
@@ -375,6 +403,7 @@ pub fn compile(pattern: str) Regex! {
         groups: parser.groups,
         starts: [0; 4],
         anywhere: false,
+        anchored: false,
     };
     regex.find_starts();
     return regex;
@@ -444,7 +473,7 @@ enum Node {
     Group(usize, usize),
     Concat(Vec<usize>),
     Alt(Vec<usize>),
-    Repeat(usize, usize, usize),
+    Repeat(usize, usize, usize, bool),
 }
 
 struct Parser {
@@ -496,36 +525,34 @@ struct Parser {
     }
 
     fn repeated(var self) usize! {
-        var node = self.atom()!;
-        var stacked = self.depth;
-        while true {
-            var low: usize = 0;
-            var high = UNSET;
-            if self.eat('+') {
-                low = 1;
-            } else if self.eat('?') {
-                high = 1;
-            } else if self.eat('{') {
-                low = self.count()!;
-                high = low;
-                if self.eat(',') {
-                    high = UNSET;
-                    if self.peek() != '}' {
-                        high = self.count()!;
-                    }
+        const node = self.atom()!;
+        var low: usize = 0;
+        var high = UNSET;
+        if self.eat('+') {
+            low = 1;
+        } else if self.eat('?') {
+            high = 1;
+        } else if self.eat('{') {
+            low = self.count()!;
+            high = low;
+            if self.eat(',') {
+                high = UNSET;
+                if self.peek() != '}' {
+                    high = self.count()!;
                 }
-                if !self.eat('}') || high < low {
-                    return Err(EINVAL);
-                }
-            } else if !self.eat('*') {
-                return node;
             }
-            stacked += 1;
-            if stacked > MAX_DEPTH {
+            if !self.eat('}') || high < low {
                 return Err(EINVAL);
             }
-            node = self.add(Node::Repeat(node, low, high));
+        } else if !self.eat('*') {
+            return node;
         }
+        const lazy = self.eat('?');
+        const next = self.peek();
+        if next == '*' || next == '+' || next == '?' || next == '{' {
+            return Err(EINVAL);
+        }
+        return self.add(Node::Repeat(node, low, high, lazy));
     }
 
     fn count(var self) usize! {
@@ -588,6 +615,32 @@ struct Parser {
     // The bytes of `[...]`, its `[` read: single bytes, ranges `a-z`, and
     // escapes, all but them with `^` first. A `]` right after the `[` or
     // `[^` is a byte of the set.
+    fn class_item(var self) (u8?, Array<u64, 4>)! {
+        if self.peek().is_none() {
+            return Err(EINVAL);
+        }
+        const byte = self.pattern[self.at];
+        self.at += 1;
+        if byte == '\\' {
+            if self.peek().is_none() {
+                return Err(EINVAL);
+            }
+            const next = self.pattern[self.at];
+            const set = self.escape()!;
+            const single: u8? = match next {
+                'd' | 'D' | 'w' | 'W' | 's' | 'S' => None,
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                default => next,
+            };
+            return (single, set);
+        }
+        var set: Array<u64, 4> = [0; 4];
+        set_range(&var set, byte, byte);
+        return (byte, set);
+    }
+
     fn set(var self) Array<u64, 4>! {
         var set: Array<u64, 4> = [0; 4];
         const negated = self.eat('^');
@@ -596,32 +649,28 @@ struct Parser {
             if self.peek().is_none() {
                 return Err(EINVAL);
             }
-            const low = self.pattern[self.at];
-            if low == ']' && !first {
+            if self.pattern[self.at] == ']' && !first {
                 self.at += 1;
                 break;
             }
             first = false;
-            self.at += 1;
-            if low == '\\' {
-                const escaped = self.escape()!;
-                for word in 0..4 {
-                    set[word] = set[word] | escaped[word];
-                }
-                continue;
-            }
-            var high = low;
-            if self.peek() == '-'
+            const (low_byte, low_set) = self.class_item()!;
+            if low_byte.is_some()
+                && self.peek() == '-'
                 && self.at + 1 < self.pattern.len()
                 && self.pattern[self.at + 1] != ']'
             {
-                high = self.pattern[self.at + 1];
-                self.at += 2;
-                if high == '\\' || high < low {
+                self.at += 1;
+                const (high_byte, _) = self.class_item()!;
+                if high_byte.is_none() || high_byte.unwrap() < low_byte.unwrap() {
                     return Err(EINVAL);
                 }
+                set_range(&var set, low_byte.unwrap(), high_byte.unwrap());
+            } else {
+                for word in 0..4 {
+                    set[word] = set[word] | low_set[word];
+                }
             }
-            set_range(&var set, low, high);
         }
         if negated {
             for word in 0..4 {
@@ -720,24 +769,44 @@ struct Builder {
                     self.program[jump].x = self.program.len();
                 }
             }
-            Node::Repeat(inner, low, high) => {
+            Node::Repeat(inner, low, high, lazy) => {
                 for _i in 0..low {
                     self.emit(nodes, inner);
                 }
                 if high == UNSET {
-                    const top = self.push(Op::Split, self.program.len() + 1, 0);
+                    const top = self.push(Op::Split, 0, 0);
+                    const body = self.program.len();
                     self.emit(nodes, inner);
                     self.push(Op::Jump, top, 0);
-                    self.program[top].y = self.program.len();
+                    const after = self.program.len();
+                    if lazy {
+                        self.program[top].x = after;
+                        self.program[top].y = body;
+                    } else {
+                        self.program[top].x = body;
+                        self.program[top].y = after;
+                    }
                     return;
                 }
                 var splits: Vec<usize> = Vec.new();
                 for _i in low..high {
-                    splits.push(self.push(Op::Split, self.program.len() + 1, 0));
+                    const split = self.push(Op::Split, 0, 0);
+                    const body = self.program.len();
+                    if lazy {
+                        self.program[split].y = body;
+                    } else {
+                        self.program[split].x = body;
+                    }
+                    splits.push(split);
                     self.emit(nodes, inner);
                 }
+                const after = self.program.len();
                 for split in splits {
-                    self.program[split].y = self.program.len();
+                    if lazy {
+                        self.program[split].x = after;
+                    } else {
+                        self.program[split].y = after;
+                    }
                 }
             }
         }

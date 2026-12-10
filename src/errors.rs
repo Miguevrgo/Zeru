@@ -249,13 +249,10 @@ impl Sources {
         self.text.len()
     }
 
-    /// The source a span covers.
     pub fn text(&self, span: Span) -> &str {
         &self.text[span.start..span.end]
     }
 
-    /// The file, line and column a span starts at, found by binary search
-    /// in each file's table of line starts.
     pub fn position(&self, span: Span) -> Option<(&str, u32, u32)> {
         let file = self.file(span)?;
         let offset = span.start - file.start;
@@ -264,12 +261,10 @@ impl Sources {
         Some((&file.name, line as u32, column as u32))
     }
 
-    /// The path of the file a span is in, as it was opened.
     pub fn path(&self, span: Span) -> Option<&std::path::Path> {
         Some(&self.file(span)?.path)
     }
 
-    /// Where `name` is first written as a whole word inside `within`.
     pub fn word_in(&self, within: Span, name: &str) -> Option<Span> {
         let text = self.text(within);
         text.match_indices(name)
@@ -277,7 +272,6 @@ impl Sources {
             .map(|(at, _)| Span::new(within.start + at, within.start + at + name.len()))
     }
 
-    /// Where `name` is last written as a whole word inside `within`.
     pub fn last_word_in(&self, within: Span, name: &str) -> Option<Span> {
         let text = self.text(within);
         text.rmatch_indices(name)
@@ -285,7 +279,6 @@ impl Sources {
             .map(|(at, _)| Span::new(within.start + at, within.start + at + name.len()))
     }
 
-    /// The part of `span` on its first line, as the head of a declaration.
     pub fn first_line(&self, span: Span) -> Span {
         let text = self.text(span);
         let end = text
@@ -294,7 +287,6 @@ impl Sources {
         Span::new(span.start, span.start + end)
     }
 
-    /// Where the file a span points into starts.
     pub fn file_start(&self, span: Span) -> Option<usize> {
         self.file(span).map(|file| file.start)
     }
@@ -304,14 +296,12 @@ impl Sources {
         self.tests.push(span);
     }
 
-    /// Whether a span lies inside a `#test { }` block.
     pub fn in_tests(&self, span: Span) -> bool {
         self.tests
             .iter()
             .any(|block| block.start <= span.start && span.end <= block.end)
     }
 
-    /// Whether a span points into the standard library.
     pub fn in_std(&self, span: Span) -> bool {
         self.file(span).is_some_and(|file| file.std)
     }
@@ -321,7 +311,6 @@ impl Sources {
         self.files.get(at).filter(|file| file.start <= span.start)
     }
 
-    /// The file a span points into, its text, and the span rebased onto it.
     fn locate(&self, span: Span) -> Option<(&str, &str, Range<usize>)> {
         let file = self.file(span)?;
         let text = &self.text[file.start..file.end];
@@ -330,19 +319,16 @@ impl Sources {
     }
 }
 
-/// Whether the `len` bytes at `at` in `text` are a whole word there.
 fn whole(text: &str, at: usize, len: usize) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     !text[..at].ends_with(word) && !text[at + len..].starts_with(word)
 }
 
-/// Whether stderr is a terminal, so output to it may be coloured.
 fn colored() -> bool {
     use std::io::IsTerminal;
     std::io::stderr().is_terminal()
 }
 
-/// `code` and the reset after it, or nothing when stderr is not a terminal.
 pub fn paint(code: &str) -> (&str, &str) {
     match colored() {
         true => (code, "\x1b[0m"),

@@ -1,9 +1,8 @@
-//! Lowering of the MIR to LLVM, one block at a time, deciding nothing the
-//! MIR has not. Scalars are SSA values; every other value lives in memory
-//! and is handled through a pointer to it, copied with `memcpy`. Every
-//! function is internal, so the calling convention is ours: an
-//! aggregate argument is a pointer to a copy the callee owns, and an
-//! aggregate result is written through a pointer passed first.
+//! Lowering of MIR to LLVM IR. Scalars are SSA values; every other value
+//! lives in memory and is handled through a pointer, copied with `memcpy`.
+//! Every function is internal, so the calling convention is ours: aggregate
+//! arguments are passed by pointer to a callee-owned copy, and aggregate
+//! results are written through a pointer passed first.
 
 mod debug;
 mod glue;
@@ -12,7 +11,7 @@ mod rvalue;
 mod simd;
 mod types;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use inkwell::{
     OptimizationLevel,
@@ -22,7 +21,7 @@ use inkwell::{
     data_layout::DataLayout,
     module::{Linkage, Module},
     targets::{CodeModel, InitializationConfig, RelocMode, Target, TargetMachine},
-    types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType},
+    types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, StructType},
     values::{
         BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue, ValueKind,
     },
@@ -30,11 +29,11 @@ use inkwell::{
 
 use crate::errors::{Sources, Span};
 use crate::mir::{
-    BlockId, Body, ConstValue, Constant, Local, Operand, Panic, Place, Projection, RETURN, Rvalue,
-    StatementKind, TerminatorKind,
+    Aggregate, BlockId, Body, ConstValue, Constant, Local, Operand, Panic, Place, Projection,
+    RETURN, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::tir::{FnId, Program};
-use crate::ty::{Ty, Types};
+use crate::ty::{Ty, TyKind, Types};
 
 /// A lowered value: nothing, an SSA scalar, or the address of an aggregate.
 /// An address may point into a place; whoever keeps the value copies it.
@@ -56,13 +55,16 @@ struct Lower<'a, 'ctx> {
     context: &'ctx Context,
     module: &'a Module<'ctx>,
     builder: Builder<'ctx>,
+    entry_builder: Builder<'ctx>,
     program: &'a Program,
     bodies: &'a [Body],
     sources: &'a Sources,
     mode: SafetyMode,
     target: DataLayout,
     llvm_types: HashMap<Ty, BasicTypeEnum<'ctx>>,
-    functions: Vec<FunctionValue<'ctx>>,
+    payload_types: HashMap<Vec<Ty>, StructType<'ctx>>,
+    bytes_cache: HashMap<Vec<u8>, PointerValue<'ctx>>,
+    functions: Vec<Option<FunctionValue<'ctx>>>,
     glue: HashMap<(&'static str, Ty), FunctionValue<'ctx>>,
     streams: Option<[PointerValue<'ctx>; 2]>,
     heap: Option<PointerValue<'ctx>>,
@@ -95,12 +97,15 @@ pub fn lower<'ctx>(
         context,
         module,
         builder: context.create_builder(),
+        entry_builder: context.create_builder(),
         program,
         bodies,
         sources,
         mode,
         target,
         llvm_types: HashMap::new(),
+        payload_types: HashMap::new(),
+        bytes_cache: HashMap::new(),
         functions: Vec::new(),
         glue: HashMap::new(),
         streams: None,
@@ -116,18 +121,19 @@ pub fn lower<'ctx>(
         span: Span::default(),
     };
     lower.init_debug();
-    for body in bodies {
-        let declared = lower.declare(body);
+    let reached = reached(program, bodies);
+    for (body, &used) in bodies.iter().zip(&reached) {
+        let declared = used.then(|| lower.declare(body));
         lower.functions.push(declared);
     }
-    lower.init_globals();
+    let uses_heap =
+        reached[program.runtime.alloc.0 as usize] || reached[program.runtime.realloc.0 as usize];
+    lower.init_globals(uses_heap);
     lower.create_flush();
     lower.create_start();
-    let reached = reached(program, bodies);
-    for (at, &reached) in reached.iter().enumerate() {
-        match reached {
-            true => lower.define(FnId(at as u32)),
-            false => unsafe { lower.functions[at].delete() },
+    for (at, &used) in reached.iter().enumerate() {
+        if used {
+            lower.define(FnId(at as u32));
         }
     }
     lower.finish_debug();
@@ -196,45 +202,200 @@ fn fixed_locals(body: &Body) -> Vec<Option<&Constant>> {
 }
 
 /// Which functions the program can call: those `main` or the tests reach,
-/// and the ones the generated code calls by itself, the runtime's and the
-/// `drop`s.
-/// The others, most of the prelude's in a small program, are not built.
+/// plus the runtime helpers, `drop`s, and `__copy`s that reachable MIR uses.
 fn reached(program: &Program, bodies: &[Body]) -> Vec<bool> {
     let runtime = &program.runtime;
-    let mut work: Vec<FnId> = [
-        runtime.write_bytes,
-        runtime.write_all,
-        runtime.write_int,
-        runtime.write_uint,
-        runtime.write_float,
-        runtime.flush,
-        runtime.alloc,
-        runtime.realloc,
-    ]
-    .into_iter()
-    .chain(program.structs.values().filter_map(|layout| layout.drop))
-    .chain(program.structs.values().filter_map(|layout| layout.copy))
-    .chain(program.tests.iter().copied())
-    .chain((!program.tests.is_empty()).then_some(runtime.test_index))
-    .chain(
-        bodies
-            .iter()
-            .position(|body| body.symbol == "main")
-            .map(|at| FnId(at as u32)),
-    )
-    .collect();
+    let mut work: Vec<FnId> = [runtime.flush, runtime.write_all]
+        .into_iter()
+        .chain(program.tests.iter().copied())
+        .chain(runtime.test_index)
+        .chain(
+            bodies
+                .iter()
+                .position(|body| body.symbol == "main")
+                .map(|at| FnId(at as u32)),
+        )
+        .collect();
     let mut reached = vec![false; bodies.len()];
+    let mut dropped = HashSet::new();
+    let mut copied = HashSet::new();
     while let Some(id) = work.pop() {
         if std::mem::replace(&mut reached[id.0 as usize], true) {
             continue;
         }
-        for block in &bodies[id.0 as usize].blocks {
-            if let TerminatorKind::Call { function, .. } = block.terminator.kind {
-                work.push(function);
+        let body = &bodies[id.0 as usize];
+        for block in &body.blocks {
+            for stmt in &block.statements {
+                match &stmt.kind {
+                    StatementKind::Print {
+                        newline,
+                        pieces,
+                        values,
+                        ..
+                    } => {
+                        if *newline || pieces.iter().any(|p| !p.is_empty()) {
+                            work.push(runtime.write_bytes.expect("print needs write_bytes"));
+                        }
+                        for value in values {
+                            let ty = body.operand_ty(program, value);
+                            let helper = match program.types.kind(ty) {
+                                TyKind::Int(int) if int.signed() => runtime.write_int,
+                                TyKind::Int(_) => runtime.write_uint,
+                                TyKind::F32 | TyKind::F64 => runtime.write_float,
+                                _ => runtime.write_bytes,
+                            };
+                            work.push(helper.expect("print helper checked"));
+                        }
+                    }
+                    StatementKind::VecPush(..)
+                    | StatementKind::VecInsert(..)
+                    | StatementKind::VecReserve(..)
+                    | StatementKind::VecShrinkToFit(..) => work.push(runtime.realloc),
+                    StatementKind::VecExtend(place, _) => {
+                        work.push(runtime.realloc);
+                        let elem = program
+                            .types
+                            .elem(body.place_ty(program, place))
+                            .expect("vec has elements");
+                        if program.needs_drop(elem) {
+                            mark_copy(program, elem, &mut work, &mut copied);
+                        }
+                    }
+                    StatementKind::VecClear(place) => {
+                        let elem = program
+                            .types
+                            .elem(body.place_ty(program, place))
+                            .expect("vec has elements");
+                        if program.needs_drop(elem) {
+                            mark_drop(program, elem, &mut work, &mut dropped);
+                        }
+                    }
+                    StatementKind::Assign(_, rvalue) => match rvalue {
+                        Rvalue::VecNew(Some(_)) | Rvalue::Aggregate(Aggregate::Vec, _) => {
+                            work.push(runtime.alloc);
+                        }
+                        Rvalue::VecRepeat(val, _) => {
+                            work.push(runtime.alloc);
+                            let elem = body.operand_ty(program, val);
+                            if program.needs_drop(elem) {
+                                mark_copy(program, elem, &mut work, &mut copied);
+                            }
+                        }
+                        Rvalue::DeepCopy(src) => {
+                            let ty = body.place_ty(program, src);
+                            mark_copy(program, ty, &mut work, &mut copied);
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            match &block.terminator.kind {
+                TerminatorKind::Call { function, .. } => work.push(*function),
+                TerminatorKind::Drop { place, .. } => {
+                    let ty = body.place_ty(program, place);
+                    mark_drop(program, ty, &mut work, &mut dropped);
+                }
+                _ => {}
             }
         }
     }
     reached
+}
+
+fn mark_drop(program: &Program, ty: Ty, work: &mut Vec<FnId>, seen: &mut HashSet<Ty>) {
+    if !seen.insert(ty) {
+        return;
+    }
+    match program.types.kind(ty) {
+        TyKind::Vec(elem) => {
+            work.push(program.runtime.realloc);
+            if program.needs_drop(*elem) {
+                mark_drop(program, *elem, work, seen);
+            }
+        }
+        TyKind::Array(elem, _) | TyKind::Optional(elem) | TyKind::Result(elem) => {
+            if program.needs_drop(*elem) {
+                mark_drop(program, *elem, work, seen);
+            }
+        }
+        TyKind::Tuple(parts) => {
+            for &part in parts {
+                if program.needs_drop(part) {
+                    mark_drop(program, part, work, seen);
+                }
+            }
+        }
+        TyKind::Adt(..) => {
+            if let Some(layout) = program.structs.get(&ty) {
+                if let Some(drop) = layout.drop {
+                    work.push(drop);
+                }
+                for &field in &layout.fields {
+                    if program.needs_drop(field) {
+                        mark_drop(program, field, work, seen);
+                    }
+                }
+            } else if let Some(layout) = program.enums.get(&ty) {
+                for variant in &layout.variants {
+                    for &field in variant {
+                        if program.needs_drop(field) {
+                            mark_drop(program, field, work, seen);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn mark_copy(program: &Program, ty: Ty, work: &mut Vec<FnId>, seen: &mut HashSet<Ty>) {
+    if !seen.insert(ty) {
+        return;
+    }
+    match program.types.kind(ty) {
+        TyKind::Vec(elem) => {
+            work.push(program.runtime.alloc);
+            if program.needs_drop(*elem) {
+                mark_copy(program, *elem, work, seen);
+            }
+        }
+        TyKind::Array(elem, _) | TyKind::Optional(elem) | TyKind::Result(elem) => {
+            if program.needs_drop(*elem) {
+                mark_copy(program, *elem, work, seen);
+            }
+        }
+        TyKind::Tuple(parts) => {
+            for &part in parts {
+                if program.needs_drop(part) {
+                    mark_copy(program, part, work, seen);
+                }
+            }
+        }
+        TyKind::Adt(..) => {
+            if let Some(layout) = program.structs.get(&ty) {
+                if let Some(copy) = layout.copy {
+                    work.push(copy);
+                } else {
+                    for &field in &layout.fields {
+                        if program.needs_drop(field) {
+                            mark_copy(program, field, work, seen);
+                        }
+                    }
+                }
+            } else if let Some(layout) = program.enums.get(&ty) {
+                for variant in &layout.variants {
+                    for &field in variant {
+                        if program.needs_drop(field) {
+                            mark_copy(program, field, work, seen);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The bytes of a std.simd vector: those of the widest vector registers
@@ -270,7 +431,7 @@ pub fn host_machine(mode: SafetyMode, native: bool) -> TargetMachine {
                 &cpu,
                 &features,
                 mode.opt_level(),
-                RelocMode::PIC,
+                RelocMode::Static,
                 CodeModel::Default,
             )
         })
@@ -309,6 +470,11 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         }
     }
 
+    pub(super) fn checked(&self) -> bool {
+        self.body
+            .map_or_else(|| self.mode.emit_safety_checks(), |body| body.checked)
+    }
+
     /// Whether a value of `ty` is returned through a pointer.
     fn in_memory(&self, ty: Ty) -> bool {
         ty != Types::VOID && !self.is_scalar(ty)
@@ -326,12 +492,16 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             .add_function(&symbol, fn_type, Some(Linkage::Internal))
     }
 
+    pub(super) fn func(&self, id: FnId) -> FunctionValue<'ctx> {
+        self.functions[id.0 as usize].expect("reached function was declared")
+    }
+
     fn define(&mut self, id: FnId) {
         if self.runtime_fn(id) {
             return;
         }
         let body = &self.bodies[id.0 as usize];
-        let value = self.functions[id.0 as usize];
+        let value = self.func(id);
         self.current = Some(value);
         self.body = Some(body);
         let entry = self.context.append_basic_block(value, "entry");
@@ -566,7 +736,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
     /// aggregate argument passed as a pointer to a copy, or to the local
     /// itself when it is moved.
     fn call(&mut self, function: FnId, args: &'a [Operand], dest: Option<&'a Place>) {
-        let callee = self.functions[function.0 as usize];
+        let callee = self.func(function);
         let ret = self.bodies[function.0 as usize].locals[0].ty;
         let mut lowered: Vec<BasicMetadataValueEnum> = Vec::new();
         let sret = self
@@ -619,16 +789,16 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
     /// A slot for a `ty` at the top of the entry block.
     fn alloca(&mut self, ty: Ty, name: &str) -> PointerValue<'ctx> {
         let llvm = self.llvm_ty(ty);
-        let builder = self.context.create_builder();
         let entry = self
             .current
             .and_then(FunctionValue::get_first_basic_block)
             .expect("a function with an entry");
         match entry.get_first_instruction() {
-            Some(first) => builder.position_before(&first),
-            None => builder.position_at_end(entry),
+            Some(first) => self.entry_builder.position_before(&first),
+            None => self.entry_builder.position_at_end(entry),
         }
-        builder.build_alloca(llvm, name).unwrap()
+        self.entry_builder.unset_current_debug_location();
+        self.entry_builder.build_alloca(llvm, name).unwrap()
     }
 
     fn if_then(&mut self, condition: IntValue<'ctx>, then: impl FnOnce(&mut Self)) {

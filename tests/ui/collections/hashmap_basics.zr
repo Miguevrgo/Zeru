@@ -8,4 +8,6 @@ fn main() {
     println("{} {} {}", m.remove(&2), m.remove(&2), m.len());
     m.clear();
     println("{}", m.is_empty());
+    m.insert(7, 70);
+    println("{} {}", m.len(), *m.get(&7).unwrap());
 }

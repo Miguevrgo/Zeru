@@ -61,17 +61,24 @@ impl<'ctx> Lower<'_, 'ctx> {
         let value = args[0];
         match self.types().kind(ty).clone() {
             TyKind::Vec(elem) => {
-                let data = self.load_field(value, ty, 0).into_pointer_value();
-                if self.program.needs_drop(elem) {
-                    let len = self.load_field(value, ty, 1).into_int_value();
-                    self.counted_loop(len, |this, at| {
-                        let item = this.buffer_slot(data, elem, at);
-                        this.call_drop(item, elem);
-                    });
-                }
                 let cap = self.load_field(value, ty, 2).into_int_value();
-                let size = self.bytes_for(elem, cap);
-                self.resize_buffer(data, size, self.usize_type().const_zero());
+                let zero = self.usize_type().const_zero();
+                let allocated = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, cap, zero, "allocated")
+                    .unwrap();
+                self.if_then(allocated, |this| {
+                    let data = this.load_field(value, ty, 0).into_pointer_value();
+                    if this.program.needs_drop(elem) {
+                        let len = this.load_field(value, ty, 1).into_int_value();
+                        this.counted_loop(len, |this, at| {
+                            let item = this.buffer_slot(data, elem, at);
+                            this.call_drop(item, elem);
+                        });
+                    }
+                    let size = this.bytes_for(elem, cap);
+                    this.resize_buffer(data, size, zero);
+                });
             }
             TyKind::Array(elem, len) => {
                 self.each_element(&[value], ty, elem, len, |this, parts| {
@@ -93,7 +100,7 @@ impl<'ctx> Lower<'_, 'ctx> {
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
                 if let Some(user) = self.program.structs.get(&ty).and_then(|s| s.drop) {
-                    let user = self.functions[user.0 as usize];
+                    let user = self.func(user);
                     self.builder.build_call(user, &[value.into()], "").unwrap();
                 }
                 self.each_part(&[value], ty, |this, parts, part| {
@@ -108,25 +115,47 @@ impl<'ctx> Lower<'_, 'ctx> {
     /// own for each part that owns one.
     fn emit_copy(&mut self, args: &[PointerValue<'ctx>], ty: Ty) {
         let (dst, src) = (args[0], args[1]);
-        let size = self.size_of(ty);
-        self.builder.build_memcpy(dst, 1, src, 1, size).unwrap();
         match self.types().kind(ty).clone() {
             TyKind::Vec(elem) => {
-                let data = self.load_field(src, ty, 0).into_pointer_value();
                 let len = self.load_field(src, ty, 1).into_int_value();
-                let fresh = self.alloc_buffer(elem, len);
-                if self.program.needs_drop(elem) {
-                    self.counted_loop(len, |this, at| {
-                        let to = this.buffer_slot(fresh, elem, at);
-                        let from = this.buffer_slot(data, elem, at);
-                        this.call_copy(to, from, elem);
-                    });
-                } else {
-                    self.move_elements(fresh, data, elem, len);
-                }
-                self.store_field(dst, ty, 0, fresh);
-                self.store_field(dst, ty, 2, len);
+                let zero = self.usize_type().const_zero();
+                self.store_vec(dst, ty, self.ptr_type().const_null(), zero, zero);
+                let non_empty = self
+                    .builder
+                    .build_int_compare(IntPredicate::NE, len, zero, "non_empty")
+                    .unwrap();
+                self.if_then(non_empty, |this| {
+                    let data = this.load_field(src, ty, 0).into_pointer_value();
+                    let fresh = this.alloc_buffer(elem, len);
+                    if this.program.needs_drop(elem) {
+                        this.counted_loop(len, |this, at| {
+                            let to = this.buffer_slot(fresh, elem, at);
+                            let from = this.buffer_slot(data, elem, at);
+                            this.call_copy(to, from, elem);
+                        });
+                    } else {
+                        this.move_elements(fresh, data, elem, len);
+                    }
+                    this.store_vec(dst, ty, fresh, len, len);
+                });
+                return;
             }
+            TyKind::Adt(..) if self.program.structs.get(&ty).and_then(|s| s.copy).is_some() => {
+                let copy_fn = self.program.structs[&ty].copy.unwrap();
+                let copy_fn = self.func(copy_fn);
+                self.builder
+                    .build_call(copy_fn, &[src.into(), dst.into()], "")
+                    .unwrap();
+                return;
+            }
+            _ => {}
+        }
+        let size = self.size_of(ty);
+        let align = self.align_of(ty);
+        self.builder
+            .build_memcpy(dst, align, src, align, size)
+            .unwrap();
+        match self.types().kind(ty).clone() {
             TyKind::Array(elem, len) => {
                 self.each_element(&[dst, src], ty, elem, len, |this, parts| {
                     this.call_copy(parts[0], parts[1], elem)
@@ -147,13 +176,6 @@ impl<'ctx> Lower<'_, 'ctx> {
                 })
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
-                if let Some(copy_fn) = self.program.structs.get(&ty).and_then(|s| s.copy) {
-                    let copy_fn = self.functions[copy_fn.0 as usize];
-                    self.builder
-                        .build_call(copy_fn, &[src.into(), dst.into()], "")
-                        .unwrap();
-                    return;
-                }
                 self.each_part(&[dst, src], ty, |this, parts, part| {
                     this.call_copy(parts[0], parts[1], part)
                 });
@@ -197,34 +219,38 @@ impl<'ctx> Lower<'_, 'ctx> {
         if self.is_scalar(ty) {
             return;
         }
-        let tag = self.load_field(values[0], ty, 0).into_int_value();
         let variants = self.program.enums[&ty].variants.clone();
-        for (index, fields) in variants.iter().enumerate() {
-            if !fields.iter().any(|&f| self.program.needs_drop(f)) {
-                continue;
-            }
-            let holds = self
-                .builder
-                .build_int_compare(
-                    IntPredicate::EQ,
-                    tag,
-                    self.context.i32_type().const_int(index as u64, false),
-                    "holds",
-                )
-                .unwrap();
-            self.if_then(holds, |this| {
-                for (at, &field) in fields.iter().enumerate() {
-                    if !this.program.needs_drop(field) {
-                        continue;
-                    }
-                    let parts: Vec<_> = values
-                        .iter()
-                        .map(|&value| this.variant_field_ptr(value, ty, index as u32, at as u32))
-                        .collect();
-                    visit(this, &parts, field);
-                }
-            });
+        let active: Vec<_> = variants
+            .iter()
+            .enumerate()
+            .filter(|(_, fields)| fields.iter().any(|&f| self.program.needs_drop(f)))
+            .collect();
+        if active.is_empty() {
+            return;
         }
+        let tag = self.load_field(values[0], ty, 0).into_int_value();
+        let start = self.builder.get_insert_block().unwrap();
+        let done = self.append("enum_done");
+        let mut cases = Vec::with_capacity(active.len());
+        for (index, fields) in active {
+            let arm = self.append("variant");
+            cases.push((self.context.i32_type().const_int(index as u64, false), arm));
+            self.builder.position_at_end(arm);
+            for (at, &field) in fields.iter().enumerate() {
+                if !self.program.needs_drop(field) {
+                    continue;
+                }
+                let parts: Vec<_> = values
+                    .iter()
+                    .map(|&value| self.variant_field_ptr(value, ty, index as u32, at as u32))
+                    .collect();
+                visit(self, &parts, field);
+            }
+            self.builder.build_unconditional_branch(done).unwrap();
+        }
+        self.builder.position_at_end(start);
+        self.builder.build_switch(tag, done, &cases).unwrap();
+        self.builder.position_at_end(done);
     }
 
     fn each_element(

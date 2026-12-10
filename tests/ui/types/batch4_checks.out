@@ -1,0 +1,38 @@
+status: compile error
+-- stderr
+Error: Index -1 is outside the array's 0..3
+   ╭─[ tests/ui/types/batch4_checks.zr:8:17 ]
+   │
+ 8 │     const x = a[NEG];
+   │                 ─┬─
+   │                  ╰─── Index -1 is outside the array's 0..3
+───╯
+Error: Index 3 is outside the array's 0..3
+   ╭─[ tests/ui/types/batch4_checks.zr:9:17 ]
+   │
+ 9 │     const y = a[TOO_BIG];
+   │                 ───┬───
+   │                    ╰───── Index 3 is outside the array's 0..3
+───╯
+Error: Undeclared variable '__ZERU_SIMD_BYTES'
+    ╭─[ tests/ui/types/batch4_checks.zr:10:15 ]
+    │
+ 10 │     const z = __ZERU_SIMD_BYTES;
+    │               ────────┬────────
+    │                       ╰────────── Undeclared variable '__ZERU_SIMD_BYTES'
+────╯
+Error: Operator '==' cannot be applied to Vec<i32?>
+    ╭─[ tests/ui/types/batch4_checks.zr:13:20 ]
+    │
+ 13 │     const bad_eq = v1 == v2;
+    │                    ────┬───
+    │                        ╰───── its element is i32?, which '==' does not apply to
+────╯
+Error: 'HashMap' asks for K: Hash, which Vec<f64> does not satisfy
+    ╭─[ tests/ui/types/batch4_checks.zr:14:5 ]
+    │
+ 14 │     var bad_map: HashMap<Vec<f64>, i32> = HashMap.new();
+    │     ──────────────────────────┬─────────────────────────
+    │                               ╰─────────────────────────── 'HashMap' asks for K: Hash, which Vec<f64> does not satisfy
+────╯
+[-] Error: aborting due to previous error

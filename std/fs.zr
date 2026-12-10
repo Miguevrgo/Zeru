@@ -152,15 +152,8 @@ fn open_path(path: str, flags: i64, mode: i64) i64! {
     return new_fd(syscall3(SYS_OPEN, p, flags | O_CLOEXEC, mode));
 }
 
-// Write all of `data` to `fd`.
 fn write_all(fd: i64, data: str) ! {
-    var done: usize = 0;
-    while done < data.len() {
-        const n = sys_result(
-            syscall3(SYS_WRITE, fd, ((data as *u8) + done) as i64, (data.len() - done) as i64),
-        )!;
-        done += n as usize;
-    }
+    sys_result(__zeru_write_all(fd as i32, data as *u8, data.len()))!;
 }
 
 // Write `data` to the file `open` gives, and close it.
@@ -196,14 +189,22 @@ pub fn read_file(path: str) String! {
     var file = File.open(path)!;
     var stat: Array<i64, 18> = [0; 18];
     sys_result(syscall2(SYS_FSTAT, file.fd, (&stat[0]) as i64))!;
+    const mode = ((stat[3] as u64) & 0xffffffff) as u32;
     const size = stat[6] as usize;
     var text = String.new();
-    while true {
-        var want = CHUNK;
-        if text.len() < size {
-            want = size - text.len();
+    if (mode & 0o170000) == 0o100000 && size > 0 {
+        text.reserve(size + 1);
+        while text.len() < size {
+            if file.read(&var text, size - text.len())! == 0 {
+                return text;
+            }
         }
-        if file.read(&var text, want)! == 0 {
+        if file.read(&var text, 1)! == 0 {
+            return text;
+        }
+    }
+    while true {
+        if file.read(&var text, CHUNK)! == 0 {
             break;
         }
     }
@@ -333,6 +334,18 @@ pub struct File {
     //
     // The errno: 2 (ENOENT) when the directory it goes in is missing, 13
     // (EACCES) without permission, 21 (EISDIR) when `path` is a directory.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.fs;
+    //
+    // {
+    //     const f = fs::File.create("note.txt").unwrap();
+    //     f.write("hello").unwrap();
+    // }
+    // println("{}", fs::read_file("note.txt").unwrap()); // hello
+    // ```
     pub fn create(path: str) File! {
         return File.from_fd(open_path(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)!);
     }
@@ -464,8 +477,14 @@ pub struct File {
                 at += 1;
             }
             if self.start > 0 {
-                self.buffer = String.from(self.buffer[self.start..]);
-                at = self.buffer.len();
+                const left = self.buffer.len() - self.start;
+                if left > 0 {
+                    const ptr = &var self.buffer[0] as *u8;
+                    __zeru_copy_bytes(ptr, ptr + self.start, left);
+                }
+                self.buffer.clear();
+                __zeru_filled(&var self.buffer, left);
+                at = left;
                 self.start = 0;
             }
             const end = __zeru_room(&var self.buffer, CHUNK);

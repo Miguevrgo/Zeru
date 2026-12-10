@@ -1,0 +1,69 @@
+import std.simd;
+
+fn ok_shadow(x: i32) i32 {
+    return x + 1;
+}
+
+fn Ok(x: i32) i32 {
+    return ok_shadow(x);
+}
+
+fn main() {
+    // memcmp/bcmp across sizes 0..64, unaligned slices, and high-bit unsigned bytes
+    const base = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const sizes: Array<usize, 10> = [0, 1, 2, 7, 15, 16, 17, 31, 32, 48];
+    var eq_ok = true;
+    var cmp_ok = true;
+    for sz in sizes {
+        const a = base[1..1 + sz];
+        const buf = String.from(a);
+        const b: str = buf;
+        if a != b || a < b || a > b {
+            eq_ok = false;
+        }
+        if sz > 0 {
+            const spots: Array<usize, 3> = [0, sz / 2, sz - 1];
+            for pos in spots {
+                var c = String.from(a);
+                c[pos] = c[pos] + 1;
+                const cs: str = c;
+                if a == cs || !(a < cs) || !(cs > a) {
+                    cmp_ok = false;
+                }
+            }
+        }
+    }
+    const lo: Array<u8, 17> = [0x7f; 17];
+    const hi: Array<u8, 17> = [0x80; 17];
+    const lo_s = lo[0..17];
+    const hi_s = hi[0..17];
+    // Signed vs unsigned byte order via String (Vec<u8> -> str -> __zeru_str_cmp)
+    var s_lo = String.new();
+    var s_hi = String.new();
+    for i in 0..17 {
+        s_lo.push(lo_s[i]);
+        s_hi.push(hi_s[i]);
+    }
+    println("{} {} {}", eq_ok, cmp_ok, s_lo < s_hi);
+
+    // str.find and str.split edge cases
+    const hay = "aaabaaacaaadaaaabaaae";
+    println(
+        "{} {} {} {} {}",
+        hay.find("").unwrap(),
+        hay.find("c").unwrap(),
+        hay.find("aaaab").unwrap(),
+        hay.find("zzz").is_none(),
+        "a,,b,".split(",")
+    );
+
+    // Float pairwise simd::sum
+    const floats: Array<f64, 8> = [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5];
+    var total = 0.0;
+    var at: usize = 0;
+    while at + simd::LANES_64 <= 8 {
+        total += simd::sum(simd::load(floats[at..]));
+        at += simd::LANES_64;
+    }
+    println("{} {}", total, Ok(41));
+}

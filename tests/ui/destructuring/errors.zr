@@ -13,4 +13,5 @@ fn main() {
     (m, xs) = (2, 3);
     for (p, q) in zip(xs) {}
     var z = zip(xs, xs);
+    const (_bad: NoSuchType, _ok) = (1, 2);
 }

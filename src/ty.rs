@@ -52,7 +52,6 @@ impl IntTy {
         }
     }
 
-    /// The unsigned type of the same width.
     pub fn unsigned(self) -> Self {
         match self {
             Self::I8 => Self::U8,
@@ -151,6 +150,17 @@ impl Types {
         }
         types.intern(TyKind::Slice(Self::U8));
         types.intern(TyKind::Vec(Self::U8));
+        debug_assert_eq!(types.kind(Self::ERROR), &TyKind::Error);
+        debug_assert_eq!(types.kind(Self::VOID), &TyKind::Void);
+        debug_assert_eq!(types.kind(Self::BOOL), &TyKind::Bool);
+        debug_assert_eq!(types.kind(Self::F32), &TyKind::F32);
+        debug_assert_eq!(types.kind(Self::F64), &TyKind::F64);
+        debug_assert_eq!(types.kind(Self::I32), &TyKind::Int(IntTy::I32));
+        debug_assert_eq!(types.kind(Self::U8), &TyKind::Int(IntTy::U8));
+        debug_assert_eq!(types.kind(Self::U64), &TyKind::Int(IntTy::U64));
+        debug_assert_eq!(types.kind(Self::USIZE), &TyKind::Int(IntTy::Usize));
+        debug_assert_eq!(types.kind(Self::STR), &TyKind::Slice(Self::U8));
+        debug_assert_eq!(types.kind(Self::STRING), &TyKind::Vec(Self::U8));
         types
     }
 
@@ -194,14 +204,12 @@ impl Types {
         })
     }
 
-    /// A new closure type, taking `params` and returning `ret`.
     pub fn new_closure(&mut self, params: Vec<Ty>, ret: Ty) -> Ty {
         let at = self.closures.len() as u32;
         self.closures.push((params, ret));
         self.intern(TyKind::Closure(at))
     }
 
-    /// What the closure `ty` takes and returns.
     pub fn closure_sig(&self, ty: Ty) -> Option<(Vec<Ty>, Ty)> {
         match self.kind(ty) {
             TyKind::Closure(at) => Some(self.closures[*at as usize].clone()),
@@ -238,7 +246,6 @@ impl Types {
         matches!(self.kind(ty), TyKind::Result(ok) if self.is_unit(*ok))
     }
 
-    /// What a pointer or a reference points at.
     pub fn pointee(&self, ty: Ty) -> Option<Ty> {
         match self.kind(ty) {
             TyKind::Ptr(inner) | TyKind::Ref(inner) | TyKind::RefMut(inner) => Some(*inner),
@@ -246,7 +253,6 @@ impl Types {
         }
     }
 
-    /// What a reference refers to.
     pub fn referent(&self, ty: Ty) -> Option<Ty> {
         match self.kind(ty) {
             TyKind::Ref(inner) | TyKind::RefMut(inner) => Some(*inner),
@@ -254,7 +260,6 @@ impl Types {
         }
     }
 
-    /// The element type of an array, a Vec or a slice.
     pub fn elem(&self, ty: Ty) -> Option<Ty> {
         match self.kind(ty) {
             TyKind::Array(elem, _)
@@ -376,8 +381,7 @@ impl Types {
         tys.iter().map(|&ty| self.subst(ty, args)).collect()
     }
 
-    /// `ty` before a `?` or `!`, in parentheses when it starts with `&` or `*`,
-    /// which would otherwise take the suffix in.
+    /// Parenthesizes `&`/`*` before `?`/`!` so `(&T)?` does not read as `&T?`.
     fn show_operand(&self, ty: Ty) -> String {
         match self.kind(ty) {
             TyKind::Ptr(_) | TyKind::Ref(_) | TyKind::RefMut(_) => format!("({})", self.show(ty)),
@@ -385,8 +389,7 @@ impl Types {
         }
     }
 
-    /// `ty` after a `*` or `&`, in parentheses when it ends with `?` or `!`,
-    /// which would otherwise read as applying to the pointer.
+    /// Parenthesizes `?`/`!` after `*`/`&` for clarity in diagnostics.
     fn show_pointee(&self, ty: Ty) -> String {
         match self.kind(ty) {
             TyKind::Optional(_) | TyKind::Result(_) => format!("({})", self.show(ty)),

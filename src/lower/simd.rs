@@ -86,9 +86,21 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         (data.into_pointer_value(), len.into_int_value())
     }
 
+    fn slice_data(&mut self, operand: &Operand) -> PointerValue<'ctx> {
+        let ty = self.operand_ty(operand);
+        let data = match self.operand(operand) {
+            Val::Mem(slice) => self.load_field(slice, ty, 0),
+            value => self
+                .builder
+                .build_extract_value(value.imm().into_struct_value(), 0, "data")
+                .unwrap(),
+        };
+        data.into_pointer_value()
+    }
+
     /// `simd::store`: `value` written over the first lanes of `to`.
     pub(super) fn simd_store(&mut self, to: &Operand, value: &Operand) {
-        let (data, _) = self.slice_parts(to);
+        let data = self.slice_data(to);
         let ty = self.operand_ty(value);
         let lanes = self.vector(value);
         self.store_vector(ty, data, lanes);
@@ -103,7 +115,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         ty: Ty,
     ) -> BasicValueEnum<'ctx> {
         if op == SimdOp::Load {
-            let (data, _) = self.slice_parts(&operands[0]);
+            let data = self.slice_data(&operands[0]);
             return self.load_vector(ty, data).into();
         }
         let first = self.operand_ty(&operands[0]);
@@ -190,7 +202,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             SimdOp::Shl | SimdOp::Shr => {
                 let amount = self.operand(&operands[1]).imm().into_int_value();
                 let lane = a.get_type().get_element_type().into_int_type();
-                if self.mode.emit_safety_checks() {
+                if self.checked() {
                     self.check_shift(amount, lane);
                 }
                 let amount = self
@@ -217,16 +229,32 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
                 .into()
             }
             SimdOp::Sum if float => {
-                let zero = a
-                    .get_type()
-                    .get_element_type()
-                    .into_float_type()
-                    .const_float(-0.0);
-                self.intrinsic(
-                    "llvm.vector.reduce.fadd",
-                    a.get_type().into(),
-                    &[zero.into(), a.into()],
-                )
+                let mut cur = a;
+                let mut n = cur.get_type().get_size();
+                let i32_type = self.context.i32_type();
+                while n > 1 {
+                    let half = n / 2;
+                    let mask = |range: std::ops::Range<u32>| {
+                        let idx: Vec<_> = range
+                            .map(|i| i32_type.const_int(u64::from(i), false))
+                            .collect();
+                        VectorType::const_vector(&idx)
+                    };
+                    let undef = cur.get_type().get_undef();
+                    let lo = self
+                        .builder
+                        .build_shuffle_vector(cur, undef, mask(0..half), "lo")
+                        .unwrap();
+                    let hi = self
+                        .builder
+                        .build_shuffle_vector(cur, undef, mask(half..n), "hi")
+                        .unwrap();
+                    cur = self.builder.build_float_add(lo, hi, "sum").unwrap();
+                    n = half;
+                }
+                self.builder
+                    .build_extract_element(cur, i32_type.const_zero(), "sum")
+                    .unwrap()
             }
             SimdOp::Sum => {
                 self.intrinsic("llvm.vector.reduce.add", a.get_type().into(), &[a.into()])

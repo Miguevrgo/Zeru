@@ -73,7 +73,9 @@ fn remove_unreachable(body: &mut Body) {
     }
 }
 
-/// The local whose value a move out of `operand` takes away.
+/// The root local whose value a move takes away. Projections are intentionally
+/// dropped here: partial moves out of fields are disallowed by the checker, so
+/// any `Operand::Move` on a tracked local vacates the whole local.
 fn moved(operand: &Operand) -> Option<Local> {
     match operand {
         Operand::Move(place) => Some(place.local),
@@ -293,6 +295,10 @@ fn add_flags(body: &mut Body, drops: Vec<Option<DropKind>>) {
         let TerminatorKind::Drop { place, target } = taken else {
             unreachable!("classified as a drop")
         };
+        if kind == DropKind::Never {
+            body.blocks[at].terminator.kind = TerminatorKind::Goto(target);
+            continue;
+        }
         let flag = flag_of(place.local);
         let after = match flag {
             Some(flag) => push_block(
@@ -308,7 +314,6 @@ fn add_flags(body: &mut Body, drops: Vec<Option<DropKind>>) {
             target: after,
         };
         body.blocks[at].terminator.kind = match kind {
-            DropKind::Never => TerminatorKind::Goto(target),
             DropKind::Always => dropped,
             DropKind::Flagged => {
                 let drop = push_block(body, Vec::new(), dropped, span);
@@ -318,6 +323,7 @@ fn add_flags(body: &mut Body, drops: Vec<Option<DropKind>>) {
                     otherwise: drop,
                 }
             }
+            DropKind::Never => unreachable!("handled above"),
         };
     }
 }

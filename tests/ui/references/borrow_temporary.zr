@@ -22,6 +22,11 @@ fn make() Vec<i64> {
 fn text() String {
     return String.from("a b\nc");
 }
+fn disjoint(p: (&var Vec<i64>, &var Vec<i64>)) i64 {
+    const r = &(*p.1)[0];
+    p.0.push(1);
+    return *r;
+}
 fn main() {
     println("{}", total(&make()));
     process(&[3, 4]);
@@ -30,6 +35,10 @@ fn main() {
         x += 1;
         println("{}", x);
     }
+    const last = &make()[make().len() - 1];
+    var a = make();
+    var b = make();
+    println("{} {}", *last, disjoint((&var a, &var b)));
     println("{}", text().lines());
     println("{}", format("{}", text().split()));
     var m: HashMap<u8, str> = HashMap.new();

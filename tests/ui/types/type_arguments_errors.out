@@ -1,0 +1,38 @@
+status: compile error
+-- stderr
+Error: 'T' takes no type arguments
+   ╭─[ tests/ui/types/type_arguments_errors.zr:1:1 ]
+   │
+ 1 │ fn bad<T>(x: T<i32>) T {
+   │ ───────────┬──────────
+   │            ╰──────────── 'T' takes no type arguments
+───╯
+Error: 'String' takes no type arguments
+   ╭─[ tests/ui/types/type_arguments_errors.zr:6:5 ]
+   │
+ 6 │     const _s: String<i32> = String.new();
+   │     ──────────────────┬──────────────────
+   │                       ╰──────────────────── 'String' takes no type arguments
+───╯
+Error: 'Vec' takes 1 type argument(s), got 0
+   ╭─[ tests/ui/types/type_arguments_errors.zr:7:5 ]
+   │
+ 7 │     const _a: Vec = Vec.new();
+   │     ─────────────┬────────────
+   │                  ╰────────────── 'Vec' takes 1 type argument(s), got 0
+───╯
+Error: 'Vec' takes 1 type argument(s), got 2
+   ╭─[ tests/ui/types/type_arguments_errors.zr:8:5 ]
+   │
+ 8 │     const _b: Vec<i32, i32> = Vec.new();
+   │     ──────────────────┬─────────────────
+   │                       ╰─────────────────── 'Vec' takes 1 type argument(s), got 2
+───╯
+Error: 'Array' takes 2 type argument(s), got 1
+   ╭─[ tests/ui/types/type_arguments_errors.zr:9:5 ]
+   │
+ 9 │     const _c: Array<i32> = [1];
+   │     ─────────────┬─────────────
+   │                  ╰─────────────── 'Array' takes 2 type argument(s), got 1
+───╯
+[-] Error: aborting due to previous error

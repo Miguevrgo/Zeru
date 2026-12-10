@@ -1,7 +1,7 @@
 //! The typed IR the checker produces and the MIR is built from. Every
-//! expression has its exact type, every implicit conversion is a node of its
-//! own, every call names the function instance it reaches, and every move and
-//! drop the language implies is written out.
+//! expression has its exact type, every implicit conversion is explicit, and
+//! every call names the function instance it reaches; drops are inserted later
+//! when building MIR.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,6 +13,18 @@ pub struct LocalId(pub u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FnId(pub u32);
+
+impl FnId {
+    const DEFERRED: u32 = 1 << 31;
+
+    pub(crate) fn deferred(index: usize) -> Self {
+        Self(Self::DEFERRED | index as u32)
+    }
+
+    pub(crate) fn deferred_index(self) -> Option<usize> {
+        (self.0 & Self::DEFERRED != 0).then_some((self.0 & !Self::DEFERRED) as usize)
+    }
+}
 
 pub struct Program {
     pub types: Types,
@@ -29,21 +41,23 @@ pub struct Program {
 /// The prelude functions the generated code calls by itself.
 pub struct Runtime {
     pub out_stream: Ty,
-    pub write_bytes: FnId,
+    pub write_bytes: Option<FnId>,
     pub write_all: FnId,
-    pub write_int: FnId,
-    pub write_uint: FnId,
-    pub write_float: FnId,
+    pub write_int: Option<FnId>,
+    pub write_uint: Option<FnId>,
+    pub write_float: Option<FnId>,
     pub flush: FnId,
     pub heap: Ty,
     pub alloc: FnId,
     pub realloc: FnId,
-    pub exit: FnId,
+    pub exit: Option<FnId>,
     pub str_cmp: FnId,
     pub string_cmp: FnId,
     pub str_hash: FnId,
     pub string_hash: FnId,
-    pub test_index: FnId,
+    pub test_index: Option<FnId>,
+    pub stack: Option<FnId>,
+    pub globals: Vec<(FnId, &'static str)>,
 }
 
 pub struct StructLayout {
@@ -200,6 +214,16 @@ pub enum Unpack {
     Tuple(Vec<Unpack>),
 }
 
+impl Unpack {
+    fn for_each_expr(&mut self, f: &mut impl FnMut(&mut Expr)) {
+        match self {
+            Unpack::Store(place) => place.for_each_expr(f),
+            Unpack::Tuple(parts) => parts.iter_mut().for_each(|part| part.for_each_expr(f)),
+            Unpack::Declare(_) | Unpack::Skip => {}
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Expr {
     pub kind: ExprKind,
@@ -286,10 +310,10 @@ impl Expr {
         }
     }
 
-    /// The types of the temporaries it borrows, directly or through a
-    /// slice or a view of one, outermost first: `var r = &make();` keeps
-    /// them until the block ends.
-    pub fn borrowed_temps(&self) -> Vec<Ty> {
+    /// The temporary expressions borrowed by this expression, directly or
+    /// through a slice or view of one: `var r = &make();` keeps them until
+    /// the block ends.
+    pub fn borrowed_temps(&self) -> Vec<*const Expr> {
         let place = match &self.kind {
             ExprKind::AddressOf(place) => place,
             ExprKind::Builtin(Builtin::Slice, args) => match &args[0].kind {
@@ -301,7 +325,7 @@ impl Expr {
         let Place::Temp(value) = place.base() else {
             return Vec::new();
         };
-        let mut temps = vec![value.ty];
+        let mut temps = vec![value.as_ref() as *const Expr];
         temps.extend(value.borrowed_temps());
         temps
     }
@@ -373,37 +397,6 @@ impl Expr {
                     .for_each(|place| place.for_each_expr(f));
                 asm.inputs.iter_mut().for_each(f);
             }
-        }
-    }
-}
-
-impl Place {
-    /// The local it starts from, unless it starts from a pointer or a
-    /// temporary.
-    pub fn root(&self) -> Option<LocalId> {
-        match self.base() {
-            Place::Local(local) => Some(*local),
-            _ => None,
-        }
-    }
-
-    /// What it is a field or an element of, at any depth, or itself.
-    pub fn base(&self) -> &Place {
-        match self {
-            Place::Field(base, _) | Place::Index(base, _) => base.base(),
-            _ => self,
-        }
-    }
-
-    fn for_each_expr(&mut self, f: &mut impl FnMut(&mut Expr)) {
-        match self {
-            Place::Local(_) | Place::Capture(_) => {}
-            Place::Field(base, _) => base.for_each_expr(f),
-            Place::Index(base, index) => {
-                base.for_each_expr(f);
-                f(index);
-            }
-            Place::Deref(value) | Place::Temp(value) => f(value),
         }
     }
 }
@@ -605,13 +598,33 @@ pub enum Place {
     Capture(u32),
 }
 
-impl Unpack {
-    /// Call `f` on each expression inside the places the parts go to.
+impl Place {
+    /// The local it starts from, unless it starts from a pointer or a
+    /// temporary.
+    pub fn root(&self) -> Option<LocalId> {
+        match self.base() {
+            Place::Local(local) => Some(*local),
+            _ => None,
+        }
+    }
+
+    /// What it is a field or an element of, at any depth, or itself.
+    pub fn base(&self) -> &Place {
+        match self {
+            Place::Field(base, _) | Place::Index(base, _) => base.base(),
+            _ => self,
+        }
+    }
+
     fn for_each_expr(&mut self, f: &mut impl FnMut(&mut Expr)) {
         match self {
-            Unpack::Store(place) => place.for_each_expr(f),
-            Unpack::Tuple(parts) => parts.iter_mut().for_each(|part| part.for_each_expr(f)),
-            Unpack::Declare(_) | Unpack::Skip => {}
+            Place::Local(_) | Place::Capture(_) => {}
+            Place::Field(base, _) => base.for_each_expr(f),
+            Place::Index(base, index) => {
+                base.for_each_expr(f);
+                f(index);
+            }
+            Place::Deref(value) | Place::Temp(value) => f(value),
         }
     }
 }

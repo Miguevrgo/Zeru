@@ -14,8 +14,8 @@
 use std::collections::HashSet;
 
 use crate::ast::{
-    ClosureBody, Expression, ExpressionKind as E, Names, Pattern, PatternKind, Program, Statement,
-    StatementKind as S, TypeParameter, TypeSpec,
+    ClosureBody, Expression, ExpressionKind as E, Names, Param, Pattern, PatternKind, Program,
+    Statement, StatementKind as S, TypeParameter, TypeSpec,
 };
 use crate::errors::{Span, ZeruError};
 use crate::lexer::Lexer;
@@ -230,7 +230,7 @@ pub fn format(source: &str) -> Result<String, Vec<ZeruError>> {
 }
 
 fn parse(source: &str) -> Result<(Program, Vec<Span>, Vec<Span>), Vec<ZeruError>> {
-    let mut parser = Parser::new(Lexer::at(source, 0));
+    let mut parser = Parser::new(Lexer::with_comments(source, 0));
     let program = parser.parse_program();
     match parser.errors.is_empty() {
         true => Ok((program, parser.comments, parser.parens)),
@@ -271,7 +271,7 @@ impl<'s> Printer<'s> {
         let end = tests.map_or(self.src.len(), |span| span.start);
         let mut lines = self.lines(&program.statements, end, Self::extent, Self::statement);
         if let Some(span) = tests {
-            let close = self.brackets(span.end, Token::LBrace).1.start;
+            let close = self.brackets(span.end, Token::LBrace).1;
             let items: Vec<&Statement> = program
                 .tests
                 .iter()
@@ -281,7 +281,7 @@ impl<'s> Printer<'s> {
                 .collect();
             let inner = self.lines(
                 &items,
-                close,
+                close.start,
                 |p, stmt| p.extent(stmt),
                 |p, stmt| p.statement(stmt),
             );
@@ -290,6 +290,17 @@ impl<'s> Printer<'s> {
             }
             lines.push(Doc::Hard);
             lines.push(self.braced(text("#test "), inner));
+            let mut last = Some(close.end);
+            if let Some(&comment) = self.comments.get(self.next)
+                && self.src[close.end..comment.start]
+                    .chars()
+                    .all(|c| c == ' ' || c == '\t')
+            {
+                lines.push(Doc::Suffix(format!(" {}", self.source(comment).trim_end())));
+                self.next += 1;
+                last = Some(comment.end);
+            }
+            self.comments_before(self.src.len(), &mut lines, &mut last);
         }
         if lines.is_empty() {
             return text("");
@@ -493,7 +504,7 @@ impl<'s> Printer<'s> {
         &mut self,
         head: Doc,
         from: usize,
-        params: &[(String, TypeSpec, bool)],
+        params: &[Param],
         ret: &Option<TypeSpec>,
     ) -> Vec<Doc> {
         let parens = self.brackets(from, Token::LParen);
@@ -561,7 +572,7 @@ impl<'s> Printer<'s> {
                 let keyword = if *is_const { "const" } else { "var" };
                 let ty = type_annotation
                     .as_ref()
-                    .map_or(String::new(), |ty| format!(": {}", ty_text(ty)));
+                    .map_or(String::new(), |ty| format!(": {ty}"));
                 let head = text(format!("{public}{keyword} {name}{ty} = "));
                 seq(vec![head, self.expr(value), text(";")])
             }
@@ -645,7 +656,7 @@ impl<'s> Printer<'s> {
                     &fields,
                     end,
                     |_, field| field.0,
-                    |_, (_, (name, ty))| text(format!("{name}: {},", ty_text(ty))),
+                    |_, (_, (name, ty))| text(format!("{name}: {ty},")),
                 );
                 if !fields.is_empty() && !methods.is_empty() {
                     lines.push(Doc::Hard);
@@ -714,11 +725,24 @@ impl<'s> Printer<'s> {
                 let path = path.join(".");
                 match symbols {
                     None => text(format!("import {path};")),
-                    Some(symbols) => seq(vec![
-                        text(format!("import {path}::")),
-                        list("{", symbols.iter().map(text).collect(), "}", false),
-                        text(";"),
-                    ]),
+                    Some(symbols) => {
+                        let braces = self.brackets(stmt.span.start, Token::LBrace);
+                        let begins = |at: usize| {
+                            matches!(self.tokens[at - 1].0, Token::LBrace | Token::Comma)
+                        };
+                        let spans = self.members(braces, begins, |_| false);
+                        let items: Vec<_> = spans.into_iter().zip(symbols).collect();
+                        let within = Span::new(braces.0.start, braces.1.end);
+                        let names = self.items(
+                            ("{", "}"),
+                            &items,
+                            within,
+                            false,
+                            |item| item.0,
+                            |_, item| text(item.1),
+                        );
+                        seq(vec![text(format!("import {path}::")), names, text(";")])
+                    }
                 }
             }
         }
@@ -863,10 +887,7 @@ impl<'s> Printer<'s> {
                 text(format!(" {operator} ")),
                 self.expr(value),
             ]),
-            E::Cast { left, target } => seq(vec![
-                self.expr(left),
-                text(format!(" as {}", ty_text(target))),
-            ]),
+            E::Cast { left, target } => seq(vec![self.expr(left), text(format!(" as {target}"))]),
             E::If { .. } => {
                 let mut parts = Vec::new();
                 let mut at = expr;
@@ -891,9 +912,10 @@ impl<'s> Printer<'s> {
             }
             E::Match { value, arms } => {
                 let head = seq(vec![text("match "), self.expr(value), text(" ")]);
+                let close = self.brackets(value.span.end, Token::LBrace).1.start;
                 let lines = self.lines(
                     arms,
-                    expr.span.end - 1,
+                    close,
                     |_, arm| Span::new(arm.pattern.span.start, arm.body.span.end),
                     |p, arm| {
                         let comma = if matches!(arm.body.kind, E::Block(_)) {
@@ -922,33 +944,61 @@ impl<'s> Printer<'s> {
             }
             E::BorrowRefMut(inner) => seq(vec![text("&var "), self.expr(inner)]),
             E::Dereference(inner) => seq(vec![text("*"), self.expr(inner)]),
-            E::Block(body) => self.block(body, expr.span.end - 1),
+            E::Block(body) => {
+                let close = self.brackets(expr.span.start, Token::LBrace).1.start;
+                self.block(body, close)
+            }
             E::Tuple(items) if items.len() == 1 => {
-                seq(vec![text("("), self.expr(&items[0]), text(",)")])
+                let item = &items[0];
+                let has_comment = self.comments[self.next..]
+                    .iter()
+                    .take_while(|c| c.start < expr.span.end)
+                    .any(|c| {
+                        c.start > expr.span.start
+                            && !(item.span.start <= c.start && c.start < item.span.end)
+                    });
+                match has_comment {
+                    true => self.items(("(", ")"), items, expr.span, false, |i| i.span, Self::expr),
+                    false => seq(vec![text("("), self.expr(item), text(",)")]),
+                }
             }
             E::Tuple(items) => {
                 let span = |item: &Expression| item.span;
                 self.items(("(", ")"), items, expr.span, false, span, Self::expr)
             }
             E::Closure(closure) => {
-                let params = closure
-                    .params
+                let fn_end = self
+                    .tokens
                     .iter()
-                    .map(|(name, ty, mutable)| {
-                        let var = if *mutable { "var " } else { "" };
-                        text(match ty {
-                            Some(ty) => format!("{var}{name}: {}", ty_text(ty)),
-                            None => format!("{var}{name}"),
+                    .find(|(token, span)| *token == Token::Fn && span.start >= expr.span.start)
+                    .map_or(expr.span.start, |(_, span)| span.end);
+                let parens = self.brackets(fn_end, Token::LParen);
+                let begins =
+                    |at: usize| matches!(self.tokens[at - 1].0, Token::LParen | Token::Comma);
+                let spans = self.members(parens, begins, |_| false);
+                let params: Vec<_> = spans.into_iter().zip(&closure.params).collect();
+                let within = Span::new(parens.0.start, parens.1.end);
+                let params = self.items(
+                    ("(", ")"),
+                    &params,
+                    within,
+                    false,
+                    |param| param.0,
+                    |_, (_, param)| {
+                        let var = if param.mutable { "var " } else { "" };
+                        text(match &param.ty {
+                            Some(ty) => format!("{var}{}: {ty}", param.name),
+                            None => format!("{var}{}", param.name),
                         })
-                    })
-                    .collect();
-                let mut parts = vec![text("fn"), list("(", params, ")", false)];
+                    },
+                );
+                let mut parts = vec![text("fn"), params];
                 match &closure.body {
                     ClosureBody::Expression(body) => parts.extend([text(" "), self.expr(body)]),
                     ClosureBody::Block(body) => {
                         let ret = return_text(&closure.return_type);
-                        parts
-                            .extend([text(format!("{ret} ")), self.block(body, expr.span.end - 1)]);
+                        let close = self.brackets(parens.1.end, Token::LBrace).1.start;
+                        parts.extend([text(format!("{ret} ")), self.block(body, close)]);
                     }
                 }
                 seq(parts)
@@ -1059,6 +1109,9 @@ impl<'s> Printer<'s> {
                     }
                     parts.push(self.pattern(field));
                 }
+                if matches!(pattern.kind, PatternKind::Tuple(_)) && fields.len() == 1 {
+                    parts.push(text(","));
+                }
                 parts.push(text(")"));
                 seq(parts)
             }
@@ -1079,7 +1132,7 @@ impl<'s> Printer<'s> {
 /// A return type after a space, or nothing.
 fn return_text(ty: &Option<TypeSpec>) -> String {
     match ty {
-        Some(ty) => format!(" {}", ty_text(ty)),
+        Some(ty) => format!(" {ty}"),
         None => String::new(),
     }
 }
@@ -1087,7 +1140,7 @@ fn return_text(ty: &Option<TypeSpec>) -> String {
 fn names_text(names: &Names) -> String {
     match names {
         Names::One(name, None) => name.clone(),
-        Names::One(name, Some(ty)) => format!("{name}: {}", ty_text(ty)),
+        Names::One(name, Some(ty)) => format!("{name}: {ty}"),
         Names::Skip => "_".to_string(),
         Names::Tuple(names) => {
             let parts: Vec<String> = names.iter().map(names_text).collect();
@@ -1097,47 +1150,12 @@ fn names_text(names: &Names) -> String {
     }
 }
 
-pub(crate) fn ty_text(ty: &TypeSpec) -> String {
-    match ty {
-        TypeSpec::Named(name) => name.clone(),
-        TypeSpec::Generic { name, args } => format!("{name}<{}>", types(args)),
-        TypeSpec::IntLiteral(value) => value.to_string(),
-        TypeSpec::Tuple(parts) if parts.len() == 1 => format!("({},)", ty_text(&parts[0])),
-        TypeSpec::Tuple(parts) => format!("({})", types(parts)),
-        TypeSpec::Pointer(inner) => format!("*{}", ty_text(inner)),
-        TypeSpec::Optional(inner) => format!("{}?", suffixed(inner)),
-        TypeSpec::Result(inner) if **inner == TypeSpec::Tuple(Vec::new()) => "!".into(),
-        TypeSpec::Result(inner) => format!("{}!", suffixed(inner)),
-        TypeSpec::Slice(inner) if **inner == TypeSpec::Named("u8".into()) => "str".into(),
-        TypeSpec::Slice(inner) => format!("&[{}]", ty_text(inner)),
-        TypeSpec::SliceMut(inner) => format!("&var [{}]", ty_text(inner)),
-        TypeSpec::Ref(inner) => match ty_text(inner) {
-            inner if inner.starts_with('&') => format!("& {inner}"),
-            inner => format!("&{inner}"),
-        },
-        TypeSpec::RefMut(inner) => format!("&var {}", ty_text(inner)),
-        TypeSpec::Fn(params, returns) => match returns {
-            Some(returns) => format!("fn({}) {}", types(params), ty_text(returns)),
-            None => format!("fn({})", types(params)),
-        },
-    }
-}
-
-/// `ty` before a `?` or `!`, in parentheses when the suffix would otherwise
-/// bind to what it points at, as in `(&T)?`.
-fn suffixed(ty: &TypeSpec) -> String {
-    match ty {
-        TypeSpec::Pointer(_)
-        | TypeSpec::Ref(_)
-        | TypeSpec::RefMut(_)
-        | TypeSpec::Optional(_)
-        | TypeSpec::Result(_) => format!("({})", ty_text(ty)),
-        _ => ty_text(ty),
-    }
-}
-
 fn types(types: &[TypeSpec]) -> String {
-    types.iter().map(ty_text).collect::<Vec<_>>().join(", ")
+    types
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `<A, B: Ord>`, broken one per line as a call's arguments when long.
@@ -1155,11 +1173,11 @@ fn generics(params: &[TypeParameter]) -> Doc {
     list("<", params, ">", false)
 }
 
-fn param_text((name, ty, is_mut): &(String, TypeSpec, bool)) -> String {
-    let var = if *is_mut { "var " } else { "" };
-    match ty {
-        TypeSpec::Named(named) if name == "self" && named == "self" => format!("{var}self"),
-        _ => format!("{var}{name}: {}", ty_text(ty)),
+fn param_text(param: &Param) -> String {
+    let var = if param.mutable { "var " } else { "" };
+    match &param.ty {
+        TypeSpec::Named(named) if param.name == "self" && named == "self" => format!("{var}self"),
+        ty => format!("{var}{}: {ty}", param.name),
     }
 }
 
@@ -1385,6 +1403,42 @@ two`;
 ";
         let formatted = format(source).unwrap();
         assert_eq!(formatted, expected);
+        assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn formats_fn_optional_single_tuple_pattern_and_test_comments() {
+        let source = "import a::{
+    // first
+    x,
+    y,
+};
+
+fn f(g: (fn(i32) i32)?, t: (i32,)) {
+    match t {
+        (v,) => println(\"{}\", v),
+    }
+    const _single = (
+        // one
+        1,
+    );
+    const _c = fn(
+        // arg
+        a: i32,
+    ) i32 {
+        return a;
+    };
+    const _m = (match t.0 {
+        1 => 2,
+        default => 3,
+    });
+}
+
+#test {}
+// trailing
+";
+        let formatted = format(source).unwrap();
+        assert_eq!(formatted, source);
         assert_eq!(format(&formatted).unwrap(), formatted);
     }
 

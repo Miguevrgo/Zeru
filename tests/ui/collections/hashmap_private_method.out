@@ -7,9 +7,9 @@ Error: 'hashmap::HashMap::control' is private to module 'hashmap'
      │             ───────┬──────
      │                    ╰──────── 'hashmap::HashMap::control' is private to module 'hashmap'
      │
-     ├─[ std/collections/hashmap.zr:358:5 ]
+     ├─[ std/collections/hashmap.zr:410:5 ]
      │
- 358 │     fn control(self, slot: usize) u64 {
+ 410 │     fn control(self, slot: usize) u64 {
      │     ────────────────┬────────────────
      │                     ╰────────────────── declared here, without pub
 ─────╯

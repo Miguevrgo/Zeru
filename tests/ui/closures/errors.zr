@@ -13,6 +13,7 @@ fn keep(s: String) usize {
 fn stored(f: fn(i32)) fn(i32) {
     return f;
 }
+fn slice_fn(xs: &[fn(i32)]) {}
 fn main() {
     const k = 1;
     var inc = fn(x: i32) i32 {
@@ -64,4 +65,8 @@ fn main() {
     plain(1);
     var maybe: fn()? = None;
     stored(fn(x: i32) {})(1);
+    const _dup = fn(x: i32, x: i32) i32 {
+        return x;
+    };
+    const _boxed = Holder { value: (inc, 1) };
 }

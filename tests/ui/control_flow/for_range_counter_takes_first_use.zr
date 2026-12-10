@@ -1,3 +1,5 @@
+fn same_ref<T>(_a: &T, _b: &T) {}
+
 fn squares() Array<i32, 4> {
     var table: Array<i32, 4> = [0; 4];
     for i in 0..4 {
@@ -25,6 +27,11 @@ fn main() {
             return i * 2;
         };
         found += twice();
+    }
+    for i in 0..2 {
+        for j in 0..2 {
+            same_ref(&i, &j);
+        }
     }
     println("{} {} {} {} {}", squares(), wide, small.len(), total, found);
 }

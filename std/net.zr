@@ -302,10 +302,11 @@ fn dial(addr: &Raw, ms: u64?) i64! {
             );
             r = -(error as i64);
         }
-        syscall3(SYS_FCNTL, fd, F_SETFL, flags);
     }
     if r < 0 {
         syscall1(SYS_CLOSE, fd);
+    } else if ms.is_some() {
+        syscall3(SYS_FCNTL, fd, F_SETFL, flags);
     }
     sys_result(r)!;
     return fd;
@@ -497,6 +498,17 @@ pub struct TcpListener {
     //
     // The errno of a failed accept, as 4 (EINTR) when a signal interrupts
     // the wait.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // const server = listener.accept().unwrap();
+    // println("{}", server.peer_addr().unwrap() == client.local_addr().unwrap()); // true
+    // ```
     pub fn accept(self) TcpStream! {
         return TcpStream { fd: accept(self.fd)! };
     }
@@ -516,6 +528,17 @@ pub struct TcpListener {
     }
 
     // The listener for `wait`, ready when a client waits to be accepted.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const _client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // const ready = net::wait(&[listener.handle()], 1000).unwrap();
+    // println("{}", ready); // [0]
+    // ```
     pub fn handle(self) Handle {
         return Handle { fd: self.fd };
     }
@@ -648,6 +671,20 @@ pub struct TcpStream {
     // `EPIPE` when the other end has closed, `ECONNRESET` when it dropped
     // the connection, `ETIMEDOUT` when the time `set_timeout` gives runs
     // out. Part of `data` may have gone before.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // const server = listener.accept().unwrap();
+    // client.write("ok").unwrap();
+    // var buf = String.new();
+    // var _ = server.read(&var buf, 16).unwrap();
+    // println("{}", buf); // ok
+    // ```
     pub fn write(self, data: str) ! {
         send(self.fd, data)!;
     }
@@ -676,11 +713,31 @@ pub struct TcpStream {
 
     // Sends each `write` at once when `on`, instead of waiting a moment to
     // join small writes into fewer packets.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // println("{}", client.set_nodelay(true).is_ok()); // true
+    // ```
     pub fn set_nodelay(self, on: bool) ! {
         set_flag(self.fd, IPPROTO_TCP, TCP_NODELAY, on)!;
     }
 
     // The address of this end.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // println("{}", client.local_addr().unwrap().starts_with("127.0.0.1:")); // true
+    // ```
     pub fn local_addr(self) String! {
         return name(self.fd, SYS_GETSOCKNAME);
     }
@@ -702,6 +759,18 @@ pub struct TcpStream {
     }
 
     // The connection for `wait`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::TcpListener.bind("127.0.0.1:0").unwrap();
+    // const client = net::TcpStream.connect(listener.local_addr().unwrap()).unwrap();
+    // const server = listener.accept().unwrap();
+    // client.write("x").unwrap();
+    // println("{}", net::wait(&[server.handle()], 1000).unwrap()); // [0]
+    // ```
     pub fn handle(self) Handle {
         return Handle { fd: self.fd };
     }
@@ -742,6 +811,15 @@ pub struct UdpSocket {
     //
     // `EADDRINUSE` when another socket has the port, `EACCES` for a port
     // under 1024 without root, `EINVAL` when `addr` does not parse.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const sock = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // println("{}", sock.local_addr().unwrap().starts_with("127.0.0.1:")); // true
+    // ```
     pub fn bind(addr: str) UdpSocket! {
         const raw = ip_addr(addr)!;
         return UdpSocket { fd: bound(&raw, SOCK_DGRAM)! };
@@ -753,6 +831,17 @@ pub struct UdpSocket {
     //
     // 90 (EMSGSIZE) when `data` is too big for one datagram, `EINVAL` when
     // `addr` does not parse.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // a.send_to(b.local_addr().unwrap(), "ping").unwrap();
+    // println("{}", b.recv().unwrap().data); // ping
+    // ```
     pub fn send_to(self, addr: str, data: str) ! {
         const raw = ip_addr(addr)!;
         send_datagram(self.fd, data, &raw)!;
@@ -783,6 +872,18 @@ pub struct UdpSocket {
     //
     // 89 (EDESTADDRREQ) without `connect`, `ECONNREFUSED` when an earlier
     // datagram found nothing listening there.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // a.connect(b.local_addr().unwrap()).unwrap();
+    // a.send("go").unwrap();
+    // println("{}", b.recv().unwrap().data); // go
+    // ```
     pub fn send(self, data: str) ! {
         var nowhere = empty();
         nowhere.len = 0;
@@ -794,6 +895,17 @@ pub struct UdpSocket {
     // # Errors
     //
     // `ETIMEDOUT` when the time `set_timeout` gives runs out.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // a.send_to(b.local_addr().unwrap(), "msg").unwrap();
+    // println("{}", b.recv().unwrap().data); // msg
+    // ```
     pub fn recv(self) Datagram! {
         return datagram(self.fd, 0);
     }
@@ -822,27 +934,78 @@ pub struct UdpSocket {
     // # Errors
     //
     // `EINVAL` for 0 milliseconds.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const sock = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // sock.set_timeout(10).unwrap();
+    // println("{}", sock.recv().unwrap_err() == ETIMEDOUT); // true
+    // ```
     pub fn set_timeout(self, ms: u64?) ! {
         set_timeout(self.fd, ms)!;
     }
 
     // Lets `send_to` reach every machine of the network at once, with an
     // address as "255.255.255.255:9".
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const sock = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // println("{}", sock.set_broadcast(true).is_ok()); // true
+    // ```
     pub fn set_broadcast(self, on: bool) ! {
         set_flag(self.fd, SOL_SOCKET, SO_BROADCAST, on)!;
     }
 
     // The address of this socket.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const sock = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // println("{}", sock.local_addr().unwrap().starts_with("127.0.0.1:")); // true
+    // ```
     pub fn local_addr(self) String! {
         return name(self.fd, SYS_GETSOCKNAME);
     }
 
     // The address `connect` gave.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const target = b.local_addr().unwrap();
+    // a.connect(target).unwrap();
+    // println("{}", a.peer_addr().unwrap() == target); // true
+    // ```
     pub fn peer_addr(self) String! {
         return name(self.fd, SYS_GETPEERNAME);
     }
 
     // The socket for `wait`, ready when a datagram comes.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const a = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // const b = net::UdpSocket.bind("127.0.0.1:0").unwrap();
+    // a.send_to(b.local_addr().unwrap(), "hi").unwrap();
+    // println("{}", net::wait(&[b.handle()], 1000).unwrap()); // [0]
+    // ```
     pub fn handle(self) Handle {
         return Handle { fd: self.fd };
     }
@@ -882,6 +1045,15 @@ pub struct UnixListener {
     // `EADDRINUSE` when the path exists, `ENOENT` when its directory does
     // not, 36 (ENAMETOOLONG) for a path of 108 bytes or more, `EINVAL` for
     // an empty one.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("srv.sock").unwrap();
+    // println("{}", listener.local_addr().unwrap()); // srv.sock
+    // ```
     pub fn bind(path: str) UnixListener! {
         const raw = unix_addr(path)!;
         var full = String.new();
@@ -894,16 +1066,45 @@ pub struct UnixListener {
     }
 
     // Waits for the next client to connect and returns the connection.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("acc.sock").unwrap();
+    // const _client = net::UnixStream.connect("acc.sock").unwrap();
+    // println("{}", listener.accept().is_ok()); // true
+    // ```
     pub fn accept(self) UnixStream! {
         return UnixStream { fd: accept(self.fd)! };
     }
 
     // The path it listens on.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("addr.sock").unwrap();
+    // println("{}", listener.local_addr().unwrap()); // addr.sock
+    // ```
     pub fn local_addr(self) String! {
         return name(self.fd, SYS_GETSOCKNAME);
     }
 
     // The listener for `wait`, ready when a client waits to be accepted.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("wait.sock").unwrap();
+    // const _client = net::UnixStream.connect("wait.sock").unwrap();
+    // println("{}", net::wait(&[listener.handle()], 1000).unwrap()); // [0]
+    // ```
     pub fn handle(self) Handle {
         return Handle { fd: self.fd };
     }
@@ -928,6 +1129,16 @@ pub struct UnixStream {
     //
     // `ECONNREFUSED` when nothing listens there, `ENOENT` when the path does
     // not exist.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("conn.sock").unwrap();
+    // const client = net::UnixStream.connect("conn.sock");
+    // println("{} {}", client.is_ok(), listener.accept().is_ok()); // true true
+    // ```
     pub fn connect(path: str) UnixStream! {
         const raw = unix_addr(path)!;
         return UnixStream { fd: dial(&raw, None)! };
@@ -935,11 +1146,40 @@ pub struct UnixStream {
 
     // Reads up to `count` bytes at the end of `buf` and returns how many
     // came, 0 when the other end has closed.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("read.sock").unwrap();
+    // const client = net::UnixStream.connect("read.sock").unwrap();
+    // const server = listener.accept().unwrap();
+    // client.write("hi").unwrap();
+    // var buf = String.new();
+    // println("{} {}", server.read(&var buf, 16).unwrap(), buf); // 2 hi
+    // ```
     pub fn read(self, buf: &var String, count: usize) usize! {
         return receive(self.fd, buf, count, 0);
     }
 
     // Reads like `read`, but leaves the bytes for the next `read`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("peek.sock").unwrap();
+    // const client = net::UnixStream.connect("peek.sock").unwrap();
+    // const server = listener.accept().unwrap();
+    // client.write("ab").unwrap();
+    // var a = String.new();
+    // var b = String.new();
+    // var _ = server.peek(&var a, 16).unwrap();
+    // var _ = server.read(&var b, 16).unwrap();
+    // println("{} {}", a, b); // ab ab
+    // ```
     pub fn peek(self, buf: &var String, count: usize) usize! {
         return receive(self.fd, buf, count, MSG_PEEK);
     }
@@ -949,27 +1189,88 @@ pub struct UnixStream {
     // # Errors
     //
     // `EPIPE` when the other end has closed.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("write.sock").unwrap();
+    // const client = net::UnixStream.connect("write.sock").unwrap();
+    // const server = listener.accept().unwrap();
+    // client.write("ok").unwrap();
+    // var buf = String.new();
+    // var _ = server.read(&var buf, 16).unwrap();
+    // println("{}", buf); // ok
+    // ```
     pub fn write(self, data: str) ! {
         send(self.fd, data)!;
     }
 
     // Makes `read`, `peek` and `write` give up after `ms` milliseconds with
     // `ETIMEDOUT`, or with None wait as long as they take.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("to.sock").unwrap();
+    // const client = net::UnixStream.connect("to.sock").unwrap();
+    // const _server = listener.accept().unwrap();
+    // client.set_timeout(10).unwrap();
+    // var buf = String.new();
+    // println("{}", client.read(&var buf, 16).unwrap_err() == ETIMEDOUT); // true
+    // ```
     pub fn set_timeout(self, ms: u64?) ! {
         set_timeout(self.fd, ms)!;
     }
 
     // The path of this end, empty when it has none, as a client's.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("loc.sock").unwrap();
+    // const client = net::UnixStream.connect("loc.sock").unwrap();
+    // const _server = listener.accept().unwrap();
+    // println("{}", client.local_addr().unwrap().is_empty()); // true
+    // ```
     pub fn local_addr(self) String! {
         return name(self.fd, SYS_GETSOCKNAME);
     }
 
     // The path of the other end, empty when it has none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("peer.sock").unwrap();
+    // const client = net::UnixStream.connect("peer.sock").unwrap();
+    // const _server = listener.accept().unwrap();
+    // println("{}", client.peer_addr().unwrap()); // peer.sock
+    // ```
     pub fn peer_addr(self) String! {
         return name(self.fd, SYS_GETPEERNAME);
     }
 
     // The connection for `wait`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.net;
+    //
+    // const listener = net::UnixListener.bind("hdl.sock").unwrap();
+    // const client = net::UnixStream.connect("hdl.sock").unwrap();
+    // const server = listener.accept().unwrap();
+    // client.write("z").unwrap();
+    // println("{}", net::wait(&[server.handle()], 1000).unwrap()); // [0]
+    // ```
     pub fn handle(self) Handle {
         return Handle { fd: self.fd };
     }

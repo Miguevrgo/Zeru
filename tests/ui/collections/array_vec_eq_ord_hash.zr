@@ -1,0 +1,65 @@
+import std.collections.binary_heap::{BinaryHeap};
+import std.collections.hashmap::{HashMap};
+import std.collections.hashset::{HashSet};
+
+const ARR_EQ = [1, 2, 3] == [1, 2, 3];
+const ARR_LT = [1, 2, 3] < [1, 2, 4];
+
+fn main() {
+    const a: Array<i32, 3> = [1, 2, 3];
+    const a2: Array<i32, 3> = [1, 2, 3];
+    const b: Array<i32, 3> = [1, 2, 4];
+    println("{} {} {} {} {}", ARR_EQ, ARR_LT, a == a2, a != b, a < b);
+
+    const v0: Vec<i32> = Vec.new();
+    const v0b: Vec<i32> = Vec.new();
+    const v1 = Vec[1, 2];
+    const v2 = Vec[1, 2, 0];
+    const v3 = Vec[1, 3];
+    println("{} {} {} {} {}", v0 == v0b, v1 == Vec[1, 2], v1 < v2, v2 < v3, v3 > v1);
+
+    const nan = 0.0 / 0.0;
+    const f1 = Vec[1.0, nan];
+    const f2 = Vec[1.0, 2.0];
+    const fa: Array<f64, 1> = [nan];
+    println("{} {} {} {} {} {}", f1 == f1, fa == fa, f1 == f2, f1 != f2, f1 < f2, f1 > f2);
+
+    var nested = Vec[Vec[2, 1], Vec[1, 2, 3], Vec[1, 2], Vec.new()];
+    nested.sort();
+    println("{}", nested);
+
+    var arrs = Vec[[2, 0], [1, 5], [1, 2]];
+    arrs.sort();
+    println("{}", arrs);
+
+    var m_arr: HashMap<Array<i32, 2>, i32> = HashMap.new();
+    m_arr.insert([1, 2], 10);
+    m_arr.insert([2, 1], 20);
+    println("{} {}", m_arr.get(&[1, 2]).unwrap(), m_arr.get(&[2, 1]).unwrap());
+
+    var m_vec: HashMap<Vec<i32>, i32> = HashMap.new();
+    m_vec.insert(Vec.new(), 0);
+    m_vec.insert(Vec[0], 1);
+    m_vec.insert(Vec[0, 0], 2);
+    println(
+        "{} {} {} {}",
+        m_vec.len(),
+        m_vec.get(&v0).unwrap(),
+        m_vec.get(&Vec[0]).unwrap(),
+        m_vec.get(&Vec[0, 0]).unwrap()
+    );
+
+    var s_vec: HashSet<Vec<String>> = HashSet.new();
+    const _ = s_vec.insert(Vec[String.from("a"), String.from("bb")]);
+    println(
+        "{} {}",
+        s_vec.contains(&Vec[String.from("a"), String.from("bb")]),
+        s_vec.contains(&Vec[String.from("a"), String.from("bc")])
+    );
+
+    var heap: BinaryHeap<Vec<i32>> = BinaryHeap.new_min();
+    heap.push(Vec[1, 3]);
+    heap.push(Vec[1, 2]);
+    heap.push(Vec[1]);
+    println("{} {} {}", heap.pop().unwrap(), heap.pop().unwrap(), heap.pop().unwrap());
+}

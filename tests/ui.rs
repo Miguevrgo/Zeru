@@ -433,6 +433,27 @@ fn check_reports_json() {
 }
 
 #[test]
+fn check_suggests_local_module_for_bare_path() {
+    let scratch = TempDir(std::env::temp_dir().join(format!("zeru-mod-{}", std::process::id())));
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    std::fs::write(
+        scratch.0.join("shapes.zr"),
+        "pub fn area() i32 { return 1; }\n",
+    )
+    .unwrap();
+    std::fs::write(scratch.0.join("main.zr"), "import shape;\nfn main() {}\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_zeru"))
+        .args(["check", "main.zr"])
+        .current_dir(&scratch.0)
+        .env("ZERU_STD_PATH", root().join("std"))
+        .output()
+        .unwrap();
+    let stderr = clean(&String::from_utf8_lossy(&output.stderr));
+    assert!(!output.status.success());
+    assert!(stderr.contains("did you mean 'shapes'?"), "{stderr}");
+}
+
+#[test]
 fn test_runs_each_test_alone() {
     for mode in MODES {
         let scratch = std::env::temp_dir().join(format!("zeru-test-{}", std::process::id()));

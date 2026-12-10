@@ -30,6 +30,15 @@ pub struct VecDeque<T> {
     // Returns an empty queue.
     //
     // It allocates nothing until the first push.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.vecdeque::{VecDeque};
+    //
+    // const q: VecDeque<i32> = VecDeque.new();
+    // println("{}", q.is_empty()); // true
+    // ```
     pub fn new() VecDeque<T> {
         return VecDeque { buf: Vec.new(), head: 0, count: 0 };
     }
@@ -63,6 +72,17 @@ pub struct VecDeque<T> {
     }
 
     // Adds `val` at the back.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.vecdeque::{VecDeque};
+    //
+    // var q: VecDeque<i32> = VecDeque.new();
+    // q.push_back(1);
+    // q.push_back(2);
+    // println("{}", q.pop_front().unwrap()); // 1
+    // ```
     pub fn push_back(var self, val: T) {
         if self.count == self.buf.capacity() {
             self.grow();
@@ -73,6 +93,17 @@ pub struct VecDeque<T> {
     }
 
     // Adds `val` at the front.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.vecdeque::{VecDeque};
+    //
+    // var q: VecDeque<i32> = VecDeque.new();
+    // q.push_front(1);
+    // q.push_front(2);
+    // println("{}", q.pop_front().unwrap()); // 2
+    // ```
     pub fn push_front(var self, val: T) {
         if self.count == self.buf.capacity() {
             self.grow();
@@ -150,6 +181,17 @@ pub struct VecDeque<T> {
     // Returns a reference to the back value, or None when the queue is empty.
     //
     // The value stays in the queue.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.vecdeque::{VecDeque};
+    //
+    // var line: VecDeque<i32> = VecDeque.new();
+    // line.push_back(8);
+    // line.push_back(9);
+    // println("{}", *line.back().unwrap()); // 9
+    // ```
     pub fn back(self) (&T)? {
         if self.count == 0 {
             return None;
@@ -179,16 +221,46 @@ pub struct VecDeque<T> {
     }
 
     // Returns how many values the queue holds.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.vecdeque::{VecDeque};
+    //
+    // var q: VecDeque<i32> = VecDeque.new();
+    // q.push_back(1);
+    // println("{}", q.len()); // 1
+    // ```
     pub fn len(self) usize {
         return self.count;
     }
 
     // Returns whether the queue holds no values.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.vecdeque::{VecDeque};
+    //
+    // const q: VecDeque<i32> = VecDeque.new();
+    // println("{}", q.is_empty()); // true
+    // ```
     pub fn is_empty(self) bool {
         return self.count == 0;
     }
 
     // Removes every value.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.vecdeque::{VecDeque};
+    //
+    // var q: VecDeque<i32> = VecDeque.new();
+    // q.push_back(1);
+    // q.clear();
+    // println("{}", q.is_empty()); // true
+    // ```
     pub fn clear(var self) {
         if __zeru_needs_drop(&self.buf) && self.count > 0 {
             const mask = self.buf.capacity() - 1;

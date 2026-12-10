@@ -288,7 +288,7 @@ impl FnCx<'_, '_> {
                 self.error("A range only goes in a 'for' loop", span);
                 self.error_expr(span)
             }
-            ExpressionKind::Closure(closure) => self.closure(closure, None, span),
+            ExpressionKind::Closure(closure) => self.closure(closure, None, span, None),
             ExpressionKind::Tuple(elements) => {
                 let hints = match inner.map(|ty| self.cx.types.kind(ty).clone()) {
                     Some(TyKind::Tuple(parts)) => parts.into_iter().map(Some).collect(),
@@ -462,7 +462,7 @@ impl FnCx<'_, '_> {
         if let Some((place, ty)) = self.variable(name) {
             return self.mk(ExprKind::Read(place), ty, span);
         }
-        if name == "__ZERU_SIMD_BYTES" {
+        if name == "__ZERU_SIMD_BYTES" && self.internal_name(name) {
             return self.mk(
                 ExprKind::Int(self.cx.simd_bytes as i128),
                 Types::USIZE,
@@ -831,13 +831,9 @@ impl FnCx<'_, '_> {
     fn index(&mut self, left: &Expression, index: &Expression, span: Span) -> (Place, Ty) {
         let (base, base_ty) = self.place(left);
         let (base, base_ty) = self.through_ref(base, base_ty, left.span);
-        let counter = match &index.kind {
-            ExpressionKind::Identifier(name) => self
-                .variable(name)
-                .map(|(_, ty)| ty)
-                .filter(|&ty| self.open_counter(ty)),
-            _ => None,
-        };
+        let counter = self
+            .open_literal_expr(index)
+            .filter(|&ty| self.literal_default(ty) == Some(Types::I32));
         let index_expr = self.expr(index, Some(counter.unwrap_or(Types::USIZE)));
         let ty = self.resolve(index_expr.ty);
         let open = matches!(self.cx.types.kind(ty), TyKind::Infer(_));
@@ -847,8 +843,8 @@ impl FnCx<'_, '_> {
         }
         let elem = match self.cx.types.kind(base_ty).clone() {
             TyKind::Array(elem, len) => {
-                if let ExprKind::Int(at) = index_expr.kind
-                    && at >= i128::from(len)
+                if let Some(at) = self.cx.eval(&index_expr)
+                    && (at < 0 || at >= i128::from(len))
                 {
                     self.error(
                         format!("Index {at} is outside the array's 0..{len}"),
@@ -952,6 +948,10 @@ impl FnCx<'_, '_> {
         let (place, target_ty) = self.target(target, span);
         let compound = operator.compound_base();
         if let Some(base @ (Token::ShiftLeft | Token::ShiftRight)) = &compound {
+            let target_ty = match self.literal_default(target_ty) {
+                Some(Types::F64) => self.counter(target_ty, None).unwrap_or(target_ty),
+                _ => target_ty,
+            };
             let current = self.mk(ExprKind::Int(0), target_ty, target.span);
             let shifted = self.shift(current, base, value, span);
             self.check_constant(&shifted);
@@ -971,11 +971,13 @@ impl FnCx<'_, '_> {
         let checked = self.expr(value, Some(target_ty));
         let mut value = match self.coerce(checked, target_ty) {
             Ok(value) => {
+                let target_ty = self.resolve(target_ty);
+                let check_ty = self.literal_default(target_ty).unwrap_or(target_ty);
                 if let Some(base) = &compound
-                    && !self.cx.types.is_error(target_ty)
-                    && !self.cx.operator_applies(base, target_ty)
+                    && !self.cx.types.is_error(check_ty)
+                    && !self.cx.operator_applies(base, check_ty)
                 {
-                    let shown = self.ty(target_ty);
+                    let shown = self.ty(check_ty);
                     self.error(
                         format!("Operator '{operator}' cannot be applied to {shown}"),
                         span,
@@ -984,6 +986,9 @@ impl FnCx<'_, '_> {
                 value
             }
             Err(value) => {
+                let target_ty = self
+                    .counter(target_ty, None)
+                    .unwrap_or_else(|| self.resolve(target_ty));
                 let written = self.cx.sources.text(target.span).to_string();
                 self.mismatch(&value, target_ty, span, |want, got| {
                     format!("'{written}' holds {want}, but this is {got}")
@@ -991,6 +996,7 @@ impl FnCx<'_, '_> {
                 value
             }
         };
+        let target_ty = self.resolve(target_ty);
         self.consume(&mut value);
         if matches!(compound, Some(Token::Slash | Token::Mod))
             && self.cx.types.as_int(target_ty).is_some()
@@ -1147,7 +1153,7 @@ impl FnCx<'_, '_> {
             }
             Unpack::Store(_) => {
                 let want = stored.next().expect("a type for each place stored to");
-                if want != ty && !self.cx.types.is_error(ty) && !self.cx.types.is_error(want) {
+                if !self.fits(want, ty, true) {
                     let (want, got) = (self.ty(want), self.ty(ty));
                     self.error(
                         format!("This place holds {want}, but its part of the value is {got}"),
@@ -1204,6 +1210,15 @@ impl FnCx<'_, '_> {
         })
     }
 
+    fn open_literal_expr(&self, e: &Expression) -> Option<Ty> {
+        let ExpressionKind::Identifier(name) = &e.kind else {
+            return None;
+        };
+        let local = self.local(name)?;
+        let ty = self.locals[local.0 as usize].ty;
+        self.open_counter(ty).then_some(ty)
+    }
+
     /// Type two operands. A value written out takes the type of the other
     /// one, on either side: `3 < x` compares at the type of `x`, as `x > 3`.
     pub(super) fn operands(
@@ -1212,38 +1227,55 @@ impl FnCx<'_, '_> {
         right: &Expression,
         expected: Option<Ty>,
     ) -> (Expr, Expr) {
-        if !written_value(right) && written_value(left) {
+        let (left_var, right_var) = (self.open_literal_expr(left), self.open_literal_expr(right));
+        let (left_open, right_open) = (
+            written_value(left) || left_var.is_some(),
+            written_value(right) || right_var.is_some(),
+        );
+        if !right_open && left_open {
             let right = self.expr(right, expected);
             let left = self.expr(left, Some(right.ty));
             (left, right)
         } else {
-            let left = self.expr(left, expected);
+            let left_hint = expected.or(if right_open {
+                left_var.or(right_var)
+            } else {
+                None
+            });
+            let left = self.expr(left, left_hint);
             let right = self.expr(right, Some(left.ty));
             (left, right)
         }
     }
 
-    /// `a == b` with a `T?` on a side: the other side becomes one too, and
-    /// they are equal when both are None or both hold equal values.
     fn optional_eq(&mut self, l: Expr, r: Expr, ty: Ty, negated: bool, span: Span) -> Expr {
         let TyKind::Optional(inner) = *self.cx.types.kind(ty) else {
             unreachable!("an optional")
         };
         let optional = |fx: &Self, e: &Expr| matches!(fx.cx.types.kind(e.ty), TyKind::Optional(_));
-        if optional(self, &l) != optional(self, &r) {
+        let single = optional(self, &l) != optional(self, &r);
+        let (a, b, b_ty, helper) = if single {
             let (a, b) = match optional(self, &l) {
                 true => (l, r),
                 false => (r, l),
             };
-            return self.optional_eq_value(a, b, ty, inner, negated, span);
-        }
-        let (l, r) = match (self.coerce(l, ty), self.coerce(r, ty)) {
-            (Ok(l), Ok(r)) => (l, r),
-            (l, r) => {
-                let (l, r) = (l.unwrap_or_else(|l| l), r.unwrap_or_else(|r| r));
-                let (lt, rt) = (self.ty(l.ty), self.ty(r.ty));
-                self.error(format!("Cannot compare {lt} and {rt}"), span);
-                return self.error_expr(span);
+            match self.coerce(b, inner) {
+                Ok(b) => (a, b, inner, "__zeru_optional_eq_value"),
+                Err(b) => {
+                    let (at, bt) = (self.ty(a.ty), self.ty(b.ty));
+                    self.error(format!("Cannot compare {at} and {bt}"), span);
+                    return self.error_expr(span);
+                }
+            }
+        } else {
+            match (self.coerce(l, ty), self.coerce(r, ty)) {
+                (Ok(l), Ok(r)) => (l, r, ty, "__zeru_optional_eq"),
+                (l, r) => {
+                    let (l, r) = (l.unwrap_or_else(|l| l), r.unwrap_or_else(|r| r));
+                    let (lt, rt) = (self.ty(l.ty), self.ty(r.ty));
+                    self.error(format!("Cannot compare {lt} and {rt}"), span);
+                    return self.error_expr(span);
+                }
             }
         };
         if !self.cx.operator_applies(&Token::Eq, inner) {
@@ -1251,46 +1283,12 @@ impl FnCx<'_, '_> {
             self.error(format!("Operator '==' cannot be applied to {shown}"), span);
             return self.error_expr(span);
         }
-        let def = self.cx.prelude_def("__zeru_optional_eq");
-        let Some(id) = self.call_instance(def, vec![inner], span) else {
-            return self.error_expr(span);
-        };
-        let a = self.address(Place::Temp(Box::new(l)), ty, false, span);
-        let b = self.address(Place::Temp(Box::new(r)), ty, false, span);
-        let equal = self.mk(ExprKind::Call(id, vec![a, b]), Types::BOOL, span);
-        not_if(negated, equal)
-    }
-
-    /// `a == b` with `a` a `T?` and `b` a `T`, which is only borrowed: `a`
-    /// holds a value equal to `b`.
-    fn optional_eq_value(
-        &mut self,
-        a: Expr,
-        b: Expr,
-        ty: Ty,
-        inner: Ty,
-        negated: bool,
-        span: Span,
-    ) -> Expr {
-        let b = match self.coerce(b, inner) {
-            Ok(b) => b,
-            Err(b) => {
-                let (at, bt) = (self.ty(a.ty), self.ty(b.ty));
-                self.error(format!("Cannot compare {at} and {bt}"), span);
-                return self.error_expr(span);
-            }
-        };
-        if !self.cx.operator_applies(&Token::Eq, inner) {
-            let shown = self.ty(inner);
-            self.error(format!("Operator '==' cannot be applied to {shown}"), span);
-            return self.error_expr(span);
-        }
-        let def = self.cx.prelude_def("__zeru_optional_eq_value");
+        let def = self.cx.prelude_def(helper);
         let Some(id) = self.call_instance(def, vec![inner], span) else {
             return self.error_expr(span);
         };
         let a = self.address(Place::Temp(Box::new(a)), ty, false, span);
-        let b = self.address(Place::Temp(Box::new(b)), inner, false, span);
+        let b = self.address(Place::Temp(Box::new(b)), b_ty, false, span);
         let equal = self.mk(ExprKind::Call(id, vec![a, b]), Types::BOOL, span);
         not_if(negated, equal)
     }
@@ -1304,8 +1302,9 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         for (part, what) in [(&value, "shift"), (&amount, "shift by")] {
-            if self.cx.types.as_int(part.ty).is_none() {
-                let shown = self.ty(part.ty);
+            let check_ty = self.literal_default(part.ty).unwrap_or(part.ty);
+            if self.cx.types.as_int(check_ty).is_none() {
+                let shown = self.ty(check_ty);
                 self.error(format!("Cannot {what} {shown}, only an integer"), part.span);
                 return self.error_expr(span);
             }
@@ -1331,9 +1330,9 @@ impl FnCx<'_, '_> {
             operator,
             Token::Eq | Token::NotEq | Token::Lt | Token::Gt | Token::Leq | Token::Geq
         );
-        let hint = self
-            .unwrap_expected(expected)
-            .filter(|&ty| !comparison && !self.cx.types.contains_var(ty));
+        let hint = self.unwrap_expected(expected).filter(|&ty| {
+            !comparison && (!self.cx.types.contains_var(ty) || self.open_counter(ty))
+        });
         if matches!(operator, Token::ShiftLeft | Token::ShiftRight) {
             let value = self.expr(left, hint);
             return self.shift(value, operator, right, span);
@@ -1475,8 +1474,9 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
-        if !self.cx.operator_applies(operator, l_ty) {
-            let shown = self.ty(l_ty);
+        let op_ty = self.literal_default(l_ty).unwrap_or(l_ty);
+        if !self.cx.operator_applies(operator, op_ty) {
+            let shown = self.ty(op_ty);
             let sources = self.cx.sources;
             let blocking = self.cx.blocking_part(operator, l_ty).map(|(name, part)| {
                 let part = self.cx.types.show(part);
@@ -1686,11 +1686,13 @@ impl FnCx<'_, '_> {
         expected: Option<Ty>,
         span: Span,
     ) -> Expr {
-        if *operator == Token::Minus
-            && let ExpressionKind::Int(value) = right.kind
-        {
+        if *operator == Token::Minus {
             let inner = self.unwrap_expected(expected);
-            return self.int_literal(value, true, inner, span);
+            match right.kind {
+                ExpressionKind::Int(value) => return self.int_literal(value, true, inner, span),
+                ExpressionKind::Float(value) => return self.float_literal(-value, inner, span),
+                _ => {}
+            }
         }
         let expected = self
             .unwrap_expected(expected)
@@ -1740,8 +1742,7 @@ impl FnCx<'_, '_> {
     }
 
     fn cast(&mut self, value: &Expression, target: &TypeSpec, span: Span) -> Expr {
-        let scope = self.scope.clone();
-        let to = self.cx.resolve_type(target, &scope, span);
+        let to = self.resolve_type(target, span);
         let byte = to == Types::STR && matches!(value.kind, ExpressionKind::Int(_));
         let literal = is_number_literal(value);
         let value = self.expr(value, byte.then_some(Types::U8));
@@ -2314,10 +2315,8 @@ impl Checker<'_> {
         })
     }
 
-    /// Whether `operator` means something for operands of type `ty`; the
-    /// bounds `Eq`, `Ord` and `Num` ask for `==`, `<` and `+`.
-    /// The first field or part of `ty`, a struct or a tuple, that
-    /// `operator` does not apply to, named, and its type.
+    /// The first field, part or element of `ty` that `operator` does not apply
+    /// to, named, and its type.
     pub(super) fn blocking_part(&mut self, operator: &Token, ty: Ty) -> Option<(String, Ty)> {
         let named: Vec<(String, Ty)> = match self.types.kind(ty).clone() {
             TyKind::Tuple(parts) => parts
@@ -2325,6 +2324,7 @@ impl Checker<'_> {
                 .enumerate()
                 .map(|(at, part)| (format!("part {at}"), part))
                 .collect(),
+            TyKind::Array(elem, _) | TyKind::Vec(elem) => vec![("element".to_string(), elem)],
             _ => self
                 .fields_of(ty)
                 .into_iter()
@@ -2336,13 +2336,19 @@ impl Checker<'_> {
             .find(|&(_, part)| !self.operator_applies(operator, part))
     }
 
+    /// Whether `operator` applies to operands of type `ty`; the bounds `Eq`,
+    /// `Ord` and `Num` ask for `==`, `<` and `+`.
     pub(super) fn operator_applies(&mut self, operator: &Token, ty: Ty) -> bool {
         if let Token::Eq | Token::NotEq | Token::Lt | Token::Gt | Token::Leq | Token::Geq = operator
-            && let Some(parts) = self.parts_of(ty)
         {
-            return parts
-                .into_iter()
-                .all(|part| self.operator_applies(operator, part));
+            if let Some(parts) = self.parts_of(ty) {
+                return parts
+                    .into_iter()
+                    .all(|part| self.operator_applies(operator, part));
+            }
+            if let TyKind::Array(elem, _) | TyKind::Vec(elem) = *self.types.kind(ty) {
+                return self.operator_applies(operator, elem);
+            }
         }
         let plain_enum = self.is_enum(ty).is_some_and(|def| !self.enum_has_data(def));
         let types = &self.types;

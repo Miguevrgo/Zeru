@@ -1,12 +1,16 @@
-use std::{iter::Peekable, num::IntErrorKind, str::Chars};
+use std::borrow::Cow;
+use std::num::IntErrorKind;
 
 use crate::errors::Span;
 use crate::token::Token;
 
 pub struct Lexer<'a> {
-    input: Peekable<Chars<'a>>,
-    pos: usize,
+    src: &'a str,
+    bytes: &'a [u8],
+    offset: usize,
+    base: usize,
     after_dot: bool,
+    collect_comments: bool,
     pub comments: Vec<Span>,
     /// Each `/*` inside a block comment, which starts nothing, with where
     /// that comment ends.
@@ -22,9 +26,12 @@ impl<'a> Lexer<'a> {
     /// the whole program.
     pub fn at(input: &'a str, start: usize) -> Self {
         Self {
-            input: input.chars().peekable(),
-            pos: start,
+            src: input,
+            bytes: input.as_bytes(),
+            offset: 0,
+            base: start,
             after_dot: false,
+            collect_comments: false,
             comments: Vec::new(),
             nested: Vec::new(),
             line_firsts: Vec::new(),
@@ -32,87 +39,102 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn peek(&mut self) -> Option<&char> {
-        self.input.peek()
+    pub fn with_comments(input: &'a str, start: usize) -> Self {
+        let mut lexer = Self::at(input, start);
+        lexer.collect_comments = true;
+        lexer
     }
 
-    fn advance(&mut self) -> Option<char> {
-        let ch = self.input.next();
-        if let Some(c) = ch {
-            self.pos += c.len_utf8();
-            if c == '\n' {
-                self.line_start = Some(self.pos);
-            }
+    fn pos(&self) -> usize {
+        self.base + self.offset
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.offset).copied()
+    }
+
+    fn second(&self) -> Option<u8> {
+        self.bytes.get(self.offset + 1).copied()
+    }
+
+    fn advance(&mut self) -> Option<u8> {
+        let b = *self.bytes.get(self.offset)?;
+        self.offset += 1;
+        if b == b'\n' {
+            self.line_start = Some(self.pos());
         }
-        ch
+        Some(b)
+    }
+
+    fn advance_char(&mut self) -> Option<char> {
+        let ch = self.src[self.offset..].chars().next()?;
+        self.offset += ch.len_utf8();
+        if ch == '\n' {
+            self.line_start = Some(self.pos());
+        }
+        Some(ch)
     }
 
     /// Skip whitespace and comments. `Err` carries where a block comment that
     /// never closes began.
     fn skip_whitespace(&mut self) -> Result<(), usize> {
-        while let Some(&ch) = self.peek() {
-            match ch {
-                ' ' | '\t' | '\n' | '\r' => {
+        while let Some(b) = self.peek() {
+            match b {
+                b' ' | b'\t' | b'\n' | b'\r' => {
                     self.advance();
                 }
-                '/' => {
-                    let mut lookahead = self.input.clone();
-                    lookahead.next();
-
-                    match lookahead.peek() {
-                        Some('/') => {
-                            let start = self.pos;
-                            self.advance();
-                            self.advance();
-
-                            while self.peek().is_some_and(|&c| c != '\n') {
-                                self.advance();
-                            }
-                            self.comments.push(Span::new(start, self.pos));
+                b'/' => match self.second() {
+                    Some(b'/') => {
+                        let start = self.pos();
+                        self.offset += 2;
+                        while self.peek().is_some_and(|c| c != b'\n') {
+                            self.offset += 1;
                         }
-                        Some('*') => {
-                            let start = self.pos;
-                            self.advance();
-                            self.advance();
-
-                            let mut inner = None;
-                            loop {
-                                let at = self.pos;
-                                match self.advance() {
-                                    Some('*') if self.eat('/') => {
-                                        self.comments.push(Span::new(start, self.pos));
-                                        if let Some(inner) = inner {
-                                            self.nested.push((inner, self.pos));
-                                        }
-                                        break;
-                                    }
-                                    Some('/') if self.peek() == Some(&'*') && inner.is_none() => {
-                                        inner = Some(Span::new(at, at + 2));
-                                    }
-                                    Some(_) => {}
-                                    None => return Err(start),
-                                }
-                            }
+                        if self.collect_comments {
+                            self.comments.push(Span::new(start, self.pos()));
                         }
-                        _ => return Ok(()),
                     }
-                }
+                    Some(b'*') => {
+                        let start = self.pos();
+                        self.offset += 2;
+                        let mut inner = None;
+                        loop {
+                            let at = self.pos();
+                            match self.advance() {
+                                Some(b'*') if self.eat(b'/') => {
+                                    if self.collect_comments {
+                                        self.comments.push(Span::new(start, self.pos()));
+                                    }
+                                    if let Some(inner) = inner {
+                                        self.nested.push((inner, self.pos()));
+                                    }
+                                    break;
+                                }
+                                Some(b'/') if self.peek() == Some(b'*') && inner.is_none() => {
+                                    inner = Some(Span::new(at, at + 2));
+                                }
+                                Some(_) => {}
+                                None => return Err(start),
+                            }
+                        }
+                    }
+                    _ => return Ok(()),
+                },
                 _ => return Ok(()),
             }
         }
         Ok(())
     }
 
-    /// Whether the next character is `c`, taking it if so.
-    fn eat(&mut self, c: char) -> bool {
-        let next = self.peek() == Some(&c);
+    fn eat(&mut self, b: u8) -> bool {
+        let next = self.peek() == Some(b);
         if next {
             self.advance();
         }
         next
     }
 
-    fn match_next(&mut self, expected: char, if_match: Token, default: Token) -> Token {
+    fn match_next(&mut self, expected: u8, if_match: Token, default: Token) -> Token {
         if self.eat(expected) {
             if_match
         } else {
@@ -120,13 +142,16 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Every token, up to and including `Eof`.
     pub fn tokens(&mut self) -> Vec<(Token, Span)> {
-        let mut tokens = vec![self.next_token()];
-        while tokens[tokens.len() - 1].0 != Token::Eof {
-            tokens.push(self.next_token());
+        let mut tokens = Vec::with_capacity(self.bytes.len() / 5 + 1);
+        loop {
+            let next = self.next_token();
+            let done = next.0 == Token::Eof;
+            tokens.push(next);
+            if done {
+                return tokens;
+            }
         }
-        tokens
     }
 
     fn next_token(&mut self) -> (Token, Span) {
@@ -135,86 +160,89 @@ impl<'a> Lexer<'a> {
             return (Token::Illegal(message), Span::new(start, start + 2));
         }
 
-        let start_pos = self.pos;
+        let start_off = self.offset;
+        let start_pos = self.pos();
         if let Some(line) = self.line_start.take() {
             self.line_firsts.push((start_pos, start_pos - line));
         }
 
-        let Some(ch) = self.advance() else {
+        let Some(b) = self.advance() else {
             return (Token::Eof, Span::new(start_pos, start_pos + 1));
         };
 
-        let token = match ch {
-            '=' if self.eat('=') => Token::Eq,
-            '=' if self.eat('>') => Token::Arrow,
-            '=' => Token::Assign,
-            '!' => self.match_next('=', Token::NotEq, Token::Bang),
-            '+' if self.eat('%') => self.match_next('=', Token::PlusWrapEq, Token::PlusWrap),
-            '-' if self.eat('%') => self.match_next('=', Token::MinusWrapEq, Token::MinusWrap),
-            '*' if self.eat('%') => self.match_next('=', Token::StarWrapEq, Token::StarWrap),
-            '+' => self.match_next('=', Token::PlusEq, Token::Plus),
-            '-' => self.match_next('=', Token::MinusEq, Token::Minus),
-            '*' => self.match_next('=', Token::StarEq, Token::Star),
-            '/' => self.match_next('=', Token::SlashEq, Token::Slash),
-            '%' => self.match_next('=', Token::ModEq, Token::Mod),
-            '^' => self.match_next('=', Token::BitXorEq, Token::BitXor),
-            '&' if self.eat('=') => Token::BitAndEq,
-            '&' => self.match_next('&', Token::And, Token::BitAnd),
-            '|' if self.eat('=') => Token::BitOrEq,
-            '|' => self.match_next('|', Token::Or, Token::BitOr),
-            '<' if self.eat('=') => Token::Leq,
-            '<' if self.eat('<') => self.match_next('=', Token::BitLShiftEq, Token::ShiftLeft),
-            '<' => Token::Lt,
-            '>' if self.eat('=') => Token::Geq,
-            '>' if self.eat('>') => self.match_next('=', Token::BitRShiftEq, Token::ShiftRight),
-            '>' => Token::Gt,
-            '(' => Token::LParen,
-            ')' => Token::RParen,
-            '{' => Token::LBrace,
-            '}' => Token::RBrace,
-            '[' => Token::LBracket,
-            ']' => Token::RBracket,
-            ':' => self.match_next(':', Token::DoubleColon, Token::Colon),
-            ';' => Token::Semicolon,
-            ',' => Token::Comma,
-            '.' if self.eat('.') => self.match_next('=', Token::DotDotEq, Token::DotDot),
-            '.' => Token::Dot,
-            '?' => Token::Question,
-            '#' => match self.read_identifier(ch) {
+        let token = match b {
+            b'=' if self.eat(b'=') => Token::Eq,
+            b'=' if self.eat(b'>') => Token::Arrow,
+            b'=' => Token::Assign,
+            b'!' => self.match_next(b'=', Token::NotEq, Token::Bang),
+            b'+' if self.eat(b'%') => self.match_next(b'=', Token::PlusWrapEq, Token::PlusWrap),
+            b'-' if self.eat(b'%') => self.match_next(b'=', Token::MinusWrapEq, Token::MinusWrap),
+            b'*' if self.eat(b'%') => self.match_next(b'=', Token::StarWrapEq, Token::StarWrap),
+            b'+' => self.match_next(b'=', Token::PlusEq, Token::Plus),
+            b'-' => self.match_next(b'=', Token::MinusEq, Token::Minus),
+            b'*' => self.match_next(b'=', Token::StarEq, Token::Star),
+            b'/' => self.match_next(b'=', Token::SlashEq, Token::Slash),
+            b'%' => self.match_next(b'=', Token::ModEq, Token::Mod),
+            b'^' => self.match_next(b'=', Token::BitXorEq, Token::BitXor),
+            b'&' if self.eat(b'=') => Token::BitAndEq,
+            b'&' => self.match_next(b'&', Token::And, Token::BitAnd),
+            b'|' if self.eat(b'=') => Token::BitOrEq,
+            b'|' => self.match_next(b'|', Token::Or, Token::BitOr),
+            b'<' if self.eat(b'=') => Token::Leq,
+            b'<' if self.eat(b'<') => self.match_next(b'=', Token::BitLShiftEq, Token::ShiftLeft),
+            b'<' => Token::Lt,
+            b'>' if self.eat(b'=') => Token::Geq,
+            b'>' if self.eat(b'>') => self.match_next(b'=', Token::BitRShiftEq, Token::ShiftRight),
+            b'>' => Token::Gt,
+            b'(' => Token::LParen,
+            b')' => Token::RParen,
+            b'{' => Token::LBrace,
+            b'}' => Token::RBrace,
+            b'[' => Token::LBracket,
+            b']' => Token::RBracket,
+            b':' => self.match_next(b':', Token::DoubleColon, Token::Colon),
+            b';' => Token::Semicolon,
+            b',' => Token::Comma,
+            b'.' if self.eat(b'.') => self.match_next(b'=', Token::DotDotEq, Token::DotDot),
+            b'.' => Token::Dot,
+            b'?' => Token::Question,
+            b'#' => match self.read_identifier(start_off) {
                 Token::Identifier(word) => {
                     Token::Illegal(format!("Unexpected '{word}', expected '#test'"))
                 }
                 tests => tests,
             },
 
-            '"' => self.read_string(),
-            '\'' => self.read_char(),
-            '`' => self.read_raw_string(),
+            b'"' => self.read_string(),
+            b'\'' => self.read_char(),
+            b'`' => self.read_raw_string(),
 
-            'a'..='z' | 'A'..='Z' | '_' => self.read_identifier(ch),
-            '0'..='9' if self.after_dot => {
-                let digits = format!("{ch}{}", self.read_digits(|c| c.is_ascii_digit()));
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.read_identifier(start_off),
+            b'0'..=b'9' if self.after_dot => {
+                let digits = self.read_digits(start_off, |c| c.is_ascii_digit());
                 Self::int_token(&digits, 10)
             }
-            '0'..='9' => self.read_number(ch),
+            b'0'..=b'9' => self.read_number(start_off),
 
-            _ => Token::Illegal(format!("Unexpected character '{ch}'")),
+            _ => {
+                self.offset = start_off;
+                let ch = self.advance_char().unwrap();
+                Token::Illegal(format!("Unexpected character '{ch}'"))
+            }
         };
         self.after_dot = token == Token::Dot;
-        (token, Span::new(start_pos, self.pos))
+        (token, Span::new(start_pos, self.pos()))
     }
 
-    fn read_identifier(&mut self, ch: char) -> Token {
-        let mut literal = String::from(ch);
-
+    fn read_identifier(&mut self, start_off: usize) -> Token {
         while self
             .peek()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
         {
-            literal.push(self.advance().unwrap());
+            self.offset += 1;
         }
 
-        match literal.as_str() {
+        match &self.src[start_off..self.offset] {
             "fn" => Token::Fn,
             "var" => Token::Var,
             "const" => Token::Const,
@@ -243,70 +271,79 @@ impl<'a> Lexer<'a> {
             "volatile" => Token::Volatile,
             "None" => Token::None,
 
-            _ => Token::Identifier(literal),
+            word => Token::Identifier(word.to_string()),
         }
     }
 
-    /// Digits for which `is_digit` holds, skipping the `_` that may separate
-    /// them, as in `1_000_000`.
-    fn read_digits(&mut self, is_digit: fn(char) -> bool) -> String {
-        let mut digits = String::new();
-        while let Some(&ch) = self.peek() {
-            if is_digit(ch) {
-                digits.push(ch);
-            } else if ch != '_' {
+    fn scan_digits(&mut self, is_digit: fn(u8) -> bool) -> bool {
+        let mut has_sep = false;
+        while let Some(b) = self.peek() {
+            if is_digit(b) {
+                self.offset += 1;
+            } else if b == b'_' {
+                has_sep = true;
+                self.offset += 1;
+            } else {
                 break;
             }
-            self.advance();
         }
-        digits
+        has_sep
     }
 
-    /// Whether the character after the next one satisfies `is`: `1.5` is a
-    /// float, while `0..n` and `t.0.x` are not.
-    fn second_is(&self, is: fn(char) -> bool) -> bool {
-        let mut ahead = self.input.clone();
-        ahead.next();
-        ahead.peek().is_some_and(|&c| is(c))
+    fn read_digits(&mut self, start_off: usize, is_digit: fn(u8) -> bool) -> Cow<'a, str> {
+        let has_sep = self.scan_digits(is_digit);
+        let raw = &self.src[start_off..self.offset];
+        if !has_sep {
+            Cow::Borrowed(raw)
+        } else {
+            Cow::Owned(raw.chars().filter(|&c| c != '_').collect())
+        }
     }
 
-    fn read_number(&mut self, first: char) -> Token {
-        if first == '0'
-            && let Some(&ch) = self.peek()
+    fn read_number(&mut self, start_off: usize) -> Token {
+        if self.bytes[start_off] == b'0'
+            && let Some(b) = self.peek()
         {
-            let radix = match ch {
-                'x' => 16,
-                'b' => 2,
-                'o' => 8,
+            let radix = match b {
+                b'x' => 16,
+                b'b' => 2,
+                b'o' => 8,
                 _ => 0,
             };
             if radix != 0 {
-                self.advance();
-                let digits = self.read_digits(|c| c.is_ascii_alphanumeric());
+                self.offset += 1;
+                let digits = self.read_digits(self.offset, |c| c.is_ascii_alphanumeric());
                 return Self::int_token(&digits, radix);
             }
         }
 
-        let decimal = |c: char| c.is_ascii_digit();
-        let mut literal = format!("{first}{}", self.read_digits(decimal));
+        let decimal = |c: u8| c.is_ascii_digit();
+        let mut has_sep = self.scan_digits(decimal);
         let mut float = false;
-        if self.peek() == Some(&'.') && self.second_is(decimal) {
-            self.advance();
-            literal = format!("{literal}.{}", self.read_digits(decimal));
+        if self.peek() == Some(b'.') && self.second().is_some_and(decimal) {
+            self.offset += 1;
+            has_sep |= self.scan_digits(decimal);
             float = true;
         }
-        if matches!(self.peek(), Some('e' | 'E'))
-            && self.second_is(|c| c.is_ascii_digit() || c == '-' || c == '+')
+        if matches!(self.peek(), Some(b'e' | b'E'))
+            && self
+                .second()
+                .is_some_and(|c| c.is_ascii_digit() || c == b'-' || c == b'+')
         {
-            self.advance();
-            literal.push('e');
-            if let Some(&sign @ ('-' | '+')) = self.peek() {
-                self.advance();
-                literal.push(sign);
+            self.offset += 1;
+            if matches!(self.peek(), Some(b'-' | b'+')) {
+                self.offset += 1;
             }
-            literal += &self.read_digits(decimal);
+            has_sep |= self.scan_digits(decimal);
             float = true;
         }
+
+        let raw = &self.src[start_off..self.offset];
+        let literal: Cow<'a, str> = if !has_sep {
+            Cow::Borrowed(raw)
+        } else {
+            Cow::Owned(raw.chars().filter(|&c| c != '_').collect())
+        };
 
         if !float {
             return Self::int_token(&literal, 10);
@@ -336,28 +373,31 @@ impl<'a> Lexer<'a> {
     fn read_string(&mut self) -> Token {
         let mut bytes = Vec::new();
         let mut problem = None;
+        let mut chunk = self.offset;
 
-        while let Some(&ch) = self.peek() {
-            match ch {
-                '"' => {
-                    self.advance();
+        while let Some(b) = self.peek() {
+            match b {
+                b'"' => {
+                    bytes.extend_from_slice(&self.bytes[chunk..self.offset]);
+                    self.offset += 1;
                     return match problem {
                         Some(message) => Token::Illegal(message),
                         None => Token::StringLit(bytes),
                     };
                 }
-                '\\' => {
-                    self.advance();
+                b'\\' => {
+                    bytes.extend_from_slice(&self.bytes[chunk..self.offset]);
+                    self.offset += 1;
                     match self.read_escape() {
                         Ok(byte) => bytes.push(byte),
                         Err(message) => {
                             problem.get_or_insert(message);
                         }
                     }
+                    chunk = self.offset;
                 }
                 _ => {
                     self.advance();
-                    bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
                 }
             }
         }
@@ -366,7 +406,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn read_escape(&mut self) -> Result<u8, String> {
-        Ok(match self.advance() {
+        Ok(match self.advance_char() {
             Some('n') => b'\n',
             Some('t') => b'\t',
             Some('r') => b'\r',
@@ -375,12 +415,12 @@ impl<'a> Lexer<'a> {
             Some('\'') => b'\'',
             Some('\\') => b'\\',
             Some('x') => {
-                let mut value = 0;
+                let mut value = 0u32;
                 for _ in 0..2 {
-                    let Some(digit) = self.peek().and_then(|c| c.to_digit(16)) else {
+                    let Some(digit) = self.peek().and_then(|b| (b as char).to_digit(16)) else {
                         return Err("'\\x' takes two hex digits, as in '\\x41'".to_string());
                     };
-                    self.advance();
+                    self.offset += 1;
                     value = value * 16 + digit;
                 }
                 if value > 0x7F {
@@ -400,35 +440,32 @@ impl<'a> Lexer<'a> {
     /// `'a'` or `'\n'`: the value of one ASCII character, typed like any
     /// other integer literal.
     fn read_char(&mut self) -> Token {
-        let value = match self.advance() {
+        let value = match self.advance_char() {
             Some('\\') => self.read_escape(),
             Some('\'') => return Token::Illegal("Empty character literal".to_string()),
             None => return Token::Illegal("Unterminated character literal".to_string()),
             Some(c) if c.is_ascii() => Ok(c as u8),
             Some(_) => Err("Non-ASCII character literal".to_string()),
         };
-        if self.peek() != Some(&'\'') {
-            while let Some(c) = self.peek().copied().filter(|&c| c != '\n') {
+        if self.peek() != Some(b'\'') {
+            while let Some(b) = self.peek().filter(|&b| b != b'\n') {
                 self.advance();
-                if c == '\'' {
+                if b == b'\'' {
                     return Token::Illegal("A character literal holds one character".to_string());
                 }
             }
             return Token::Illegal("Unterminated character literal".to_string());
         }
-        self.advance();
+        self.offset += 1;
         value.map_or_else(Token::Illegal, |byte| Token::Int(u64::from(byte)))
     }
 
     fn read_raw_string(&mut self) -> Token {
-        let mut bytes = Vec::new();
-
-        while let Some(&ch) = self.peek() {
-            self.advance();
-            if ch == '`' {
-                return Token::StringLit(bytes);
+        let start = self.offset;
+        while let Some(b) = self.advance() {
+            if b == b'`' {
+                return Token::StringLit(self.bytes[start..self.offset - 1].to_vec());
             }
-            bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
         }
 
         Token::Illegal("Unterminated raw string".to_string())

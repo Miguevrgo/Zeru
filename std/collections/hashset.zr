@@ -25,6 +25,15 @@ pub struct HashSet<K: Hash> {
     // Returns an empty set.
     //
     // It allocates nothing until the first `insert`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashset::{HashSet};
+    //
+    // const seen: HashSet<i32> = HashSet.new();
+    // println("{}", seen.is_empty()); // true
+    // ```
     pub fn new() HashSet<K> {
         return HashSet { members: HashMap.new() };
     }
@@ -65,6 +74,16 @@ pub struct HashSet<K: Hash> {
     }
 
     // Returns whether `key` is a member.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashset::{HashSet};
+    //
+    // var ids: HashSet<i32> = HashSet.new();
+    // var _ = ids.insert(7);
+    // println("{} {}", ids.contains(&7), ids.contains(&8)); // true false
+    // ```
     pub fn contains(self, key: &K) bool {
         return self.members.contains(key);
     }
@@ -86,16 +105,47 @@ pub struct HashSet<K: Hash> {
     }
 
     // Removes every member.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashset::{HashSet};
+    //
+    // var ids: HashSet<i32> = HashSet.new();
+    // var _ = ids.insert(1);
+    // ids.clear();
+    // println("{}", ids.is_empty()); // true
+    // ```
     pub fn clear(var self) {
         self.members.clear();
     }
 
     // Returns how many members the set holds.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashset::{HashSet};
+    //
+    // var ids: HashSet<i32> = HashSet.new();
+    // var _ = ids.insert(1);
+    // var _ = ids.insert(2);
+    // println("{}", ids.len()); // 2
+    // ```
     pub fn len(self) usize {
         return self.members.len();
     }
 
     // Returns whether the set holds no members.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.hashset::{HashSet};
+    //
+    // const ids: HashSet<i32> = HashSet.new();
+    // println("{}", ids.is_empty()); // true
+    // ```
     pub fn is_empty(self) bool {
         return self.members.is_empty();
     }

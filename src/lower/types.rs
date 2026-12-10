@@ -1,9 +1,10 @@
 //! LLVM types for the IR's types, and addressing inside aggregates.
 //!
 //! Layouts: `Vec<T>` is `{ *T, len, cap }`, a slice `{ *T, len }`, `T?` is
-//! `{ i1, T }`, `T!` is `{ i1, T, i32 }`, an enum whose variants carry
-//! nothing is its `i32` tag, and one that carries values is `{ i32, [N x
-//! i64] }`, the values of the variant held in the payload area.
+//! `{ i1, T }`, `T!` is `{ i1, [N x unit] }` (sharing the payload slot between
+//! `T` and `i32`), an enum whose variants carry nothing is its `i32` tag, and
+//! one that carries values is `{ i32, [N x unit] }`, sized and aligned to its
+//! largest variant.
 
 use inkwell::{
     AddressSpace,
@@ -83,8 +84,9 @@ impl<'ctx> Lower<'_, 'ctx> {
             }
             TyKind::Result(ok) => {
                 let (ok, err) = (self.llvm_ty(ok), self.llvm_ty(Types::I32));
+                let area = self.payload_area(&[ok, err]);
                 context
-                    .struct_type(&[context.bool_type().into(), ok, err], false)
+                    .struct_type(&[context.bool_type().into(), area], false)
                     .into()
             }
             TyKind::Array(elem, len) => self.llvm_ty(elem).array_type(len as u32).into(),
@@ -103,19 +105,13 @@ impl<'ctx> Lower<'_, 'ctx> {
             TyKind::Adt(..) if self.is_scalar(ty) => context.i32_type().into(),
             TyKind::Adt(..) => {
                 let variants = self.program.enums[&ty].variants.clone();
-                let payloads: Vec<_> = variants
+                let payloads: Vec<BasicTypeEnum> = variants
                     .iter()
-                    .filter_map(|f| self.payload_type(f))
+                    .filter_map(|f| self.payload_type(f).map(Into::into))
                     .collect();
-                let words = payloads
-                    .iter()
-                    .map(|payload| self.target.get_abi_size(payload))
-                    .max()
-                    .unwrap_or(0)
-                    .div_ceil(8);
-                let area = context.i64_type().array_type(words as u32);
+                let area = self.payload_area(&payloads);
                 context
-                    .struct_type(&[context.i32_type().into(), area.into()], false)
+                    .struct_type(&[context.i32_type().into(), area], false)
                     .into()
             }
             TyKind::Closure(_) => unreachable!("every closure gets a layout"),
@@ -134,14 +130,50 @@ impl<'ctx> Lower<'_, 'ctx> {
     /// The values a variant carries, laid out as one struct in the payload
     /// area of its enum.
     fn payload_type(&mut self, fields: &[Ty]) -> Option<StructType<'ctx>> {
-        let fields: Vec<BasicTypeEnum> = fields.iter().map(|&f| self.llvm_ty(f)).collect();
-        (!fields.is_empty()).then(|| self.context.struct_type(&fields, false))
+        if fields.is_empty() {
+            return None;
+        }
+        if let Some(&cached) = self.payload_types.get(fields) {
+            return Some(cached);
+        }
+        let llvm: Vec<BasicTypeEnum> = fields.iter().map(|&f| self.llvm_ty(f)).collect();
+        let shape = self.context.struct_type(&llvm, false);
+        self.payload_types.insert(fields.to_vec(), shape);
+        Some(shape)
+    }
+
+    /// An array type large enough and aligned enough for any type in `payloads`.
+    fn payload_area(&self, payloads: &[BasicTypeEnum<'ctx>]) -> BasicTypeEnum<'ctx> {
+        let size = payloads
+            .iter()
+            .map(|ty| self.target.get_abi_size(ty))
+            .max()
+            .unwrap_or(0);
+        let align = payloads
+            .iter()
+            .map(|ty| self.target.get_abi_alignment(ty))
+            .max()
+            .unwrap_or(1);
+        let unit = match align {
+            0 | 1 => self.context.i8_type(),
+            2 => self.context.i16_type(),
+            4 => self.context.i32_type(),
+            8 => self.context.i64_type(),
+            _ => self.context.i128_type(),
+        };
+        let step = u64::from(self.target.get_abi_alignment(&unit)).max(1);
+        unit.array_type(size.div_ceil(step) as u32).into()
     }
 
     pub(super) fn size_of(&mut self, ty: Ty) -> IntValue<'ctx> {
         let llvm = self.llvm_ty(ty);
         self.usize_type()
             .const_int(self.target.get_abi_size(&llvm), false)
+    }
+
+    pub(super) fn align_of(&mut self, ty: Ty) -> u32 {
+        let llvm = self.llvm_ty(ty);
+        self.target.get_abi_alignment(&llvm).max(1)
     }
 
     /// The address of part `at` of the aggregate of type `ty` at `base`.
@@ -151,6 +183,10 @@ impl<'ctx> Lower<'_, 'ctx> {
         ty: Ty,
         at: u32,
     ) -> PointerValue<'ctx> {
+        let at = match (at, self.types().kind(ty)) {
+            (2, TyKind::Result(_)) => 1,
+            _ => at,
+        };
         let shape = self.struct_type(ty);
         self.builder
             .build_struct_gep(shape, base, at, "field")
@@ -209,7 +245,7 @@ impl<'ctx> Lower<'_, 'ctx> {
         let data = self.load_field(base, seq, 0).into_pointer_value();
         unsafe {
             self.builder
-                .build_gep(elem_llvm, data, &[index], "element")
+                .build_in_bounds_gep(elem_llvm, data, &[index], "element")
                 .unwrap()
         }
     }

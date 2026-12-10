@@ -9,7 +9,7 @@
 //
 // # Examples
 //
-// ```zeru,ignore
+// ```zeru,check
 // import std.term;
 //
 // term::raw_enable().unwrap();
@@ -24,6 +24,8 @@
 // ```
 
 const SYS_IOCTL: i64 = 16;
+const SYS_CLOCK_GETTIME: i64 = 228;
+const CLOCK_MONOTONIC: i64 = 1;
 const TCGETS: i64 = 0x5401;
 const TCSETS: i64 = 0x5402;
 const TIOCGWINSZ: i64 = 0x5413;
@@ -59,6 +61,15 @@ fn saved() &var Saved {
 // # Errors
 //
 // The errno: 25 (ENOTTY) when standard input is not a terminal.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// term::raw_enable().unwrap();
+// term::raw_disable().unwrap();
+// ```
 pub fn raw_enable() ! {
     const state = saved();
     if state.raw {
@@ -66,6 +77,8 @@ pub fn raw_enable() ! {
     }
     sys_result(syscall3(SYS_IOCTL, 0, TCGETS, &var state.mode as i64))!;
     var mode = state.mode;
+    // Linux termios raw-mode bits (cfmakeraw): clear IGNBRK|BRKINT|PARMRK|ISTRIP|INLCR|IGNCR|ICRNL|IXON,
+    // OPOST, ECHO|ECHONL|ICANON|ISIG|IEXTEN; set CS8; VTIME=0, VMIN=1.
     mode.input &= !0x5EB;
     mode.output &= !0x1;
     mode.local &= !0x804B;
@@ -82,6 +95,15 @@ pub fn raw_enable() ! {
 // # Errors
 //
 // The errno: 25 (ENOTTY) when standard input is not a terminal.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// term::raw_enable().unwrap();
+// term::raw_disable().unwrap();
+// ```
 pub fn raw_disable() ! {
     const state = saved();
     if !state.raw {
@@ -96,6 +118,15 @@ pub fn raw_disable() ! {
 // # Errors
 //
 // The errno: 25 (ENOTTY) when standard output is not a terminal.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// const (rows, cols) = term::size().unwrap();
+// println("{}x{}", rows, cols);
+// ```
 pub fn size() (u16, u16)! {
     var window: Array<u16, 4> = [0; 4];
     sys_result(syscall3(SYS_IOCTL, 1, TIOCGWINSZ, &var window as i64))!;
@@ -104,34 +135,99 @@ pub fn size() (u16, u16)! {
 
 // Moves the cursor to `row` and `column`, both counted from 0 at the top
 // left.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// term::move_to(0, 0);
+// term::flush();
+// ```
 pub fn move_to(row: u16, column: u16) {
     print("\x1b[{};{}H", row as u32 + 1, column as u32 + 1);
 }
 
 // Clears the whole screen, leaving the cursor where it is.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// term::clear();
+// term::flush();
+// ```
 pub fn clear() {
     print("\x1b[2J");
 }
 
 // Clears the row the cursor is on.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// term::clear_line();
+// term::flush();
+// ```
 pub fn clear_line() {
     print("\x1b[2K");
 }
 
 // Clears from the cursor to the end of the screen.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// term::clear_down();
+// term::flush();
+// ```
 pub fn clear_down() {
     print("\x1b[J");
 }
 
+// Hides the terminal cursor.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// term::hide_cursor();
+// term::flush();
+// ```
 pub fn hide_cursor() {
     print("\x1b[?25l");
 }
 
+// Shows the terminal cursor.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// term::show_cursor();
+// term::flush();
+// ```
 pub fn show_cursor() {
     print("\x1b[?25h");
 }
 
 // Sends what print and the functions here have written so far.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term;
+//
+// print("ready");
+// term::flush();
+// ```
 pub fn flush() {
     __zeru_flush();
 }
@@ -156,77 +252,136 @@ pub enum Key {
     Delete,
 }
 
-// The next byte typed within `ms` milliseconds, or for ever when `ms` is
+fn now_ms() i64 {
+    var time: Array<i64, 2> = [0; 2];
+    const _ = syscall2(SYS_CLOCK_GETTIME, CLOCK_MONOTONIC, (&time[0]) as i64);
+    return time[0] * 1000 + time[1] / 1000000;
+}
+
+// The next byte typed within `ms` milliseconds, or forever when `ms` is
 // negative, as poll takes it.
 fn byte(ms: i64) u8? {
     var wanted = PollFd { fd: 0, events: POLLIN, revents: 0 };
-    if syscall3(SYS_POLL, &var wanted as i64, 1, ms) <= 0 {
+    var deadline: i64 = 0;
+    if ms > 0 {
+        deadline = now_ms() + ms;
+    }
+    var ready: i64 = 0;
+    while true {
+        var wait = ms;
+        if ms > 0 {
+            wait = deadline - now_ms();
+            if wait <= 0 {
+                return None;
+            }
+        }
+        ready = syscall3(SYS_POLL, &var wanted as i64, 1, wait);
+        if ready != -4 {
+            break;
+        }
+    }
+    if ready <= 0 {
         return None;
     }
     var read: Array<u8, 1> = [0];
-    if syscall3(SYS_READ, 0, &var read as i64, 1) != 1 {
-        return None;
+    while true {
+        const n = syscall3(SYS_READ, 0, &var read as i64, 1);
+        if n == -4 {
+            continue;
+        }
+        if n != 1 {
+            return None;
+        }
+        return read[0];
     }
-    return read[0];
 }
 
 // Returns the next key pressed, waiting up to `ms` milliseconds for it, or
-// for ever when `ms` is 0; None when none came, or when the terminal sent a
-// key not listed in `Key`, as F1. An Escape alone is one that nothing
-// follows at once; with more, it starts the sequence of a key as an arrow.
+// forever when `ms` is 0; None when the wait times out or input ends. Keys
+// not listed in `Key`, as F1, are skipped. An Escape alone is one that
+// nothing follows at once; with more, it starts the sequence of a key as an
+// arrow.
+//
+// # Examples
+//
+// ```zeru,check
+// import std.term::{Key};
+//
+// const k = term::key(100);
+// if k.is_some() {
+//     match k.unwrap() {
+//         Key::Char(c) => println("{}", c),
+//         default => {}
+//     }
+// }
+// ```
 pub fn key(ms: u64) Key? {
-    var wait: i64 = -1;
+    var deadline: i64 = 0;
     if ms > 0 {
-        wait = 2147483647;
+        var span: i64 = 2147483647;
         if ms < 2147483647 {
-            wait = ms as i64;
+            span = ms as i64;
         }
+        deadline = now_ms() + span;
     }
-    const first = byte(wait)?;
-    if first == 27 {
-        var kind = byte(25);
-        if kind.is_none() {
-            return Key::Escape;
-        }
-        const alt = kind == 27;
-        if alt {
-            kind = byte(25);
-        }
-        if kind != '[' && kind != 'O' {
-            return None;
-        }
-        var last = byte(25)?;
-        var number: u32 = 0;
-        var plain = !alt;
-        while last >= 0x20 && last <= 0x3F {
-            if last >= '0' && last <= '9' && number < 10000 {
-                number = number * 10 + (last - '0') as u32;
-            } else {
-                plain = false;
+    while true {
+        var wait: i64 = -1;
+        if ms > 0 {
+            wait = deadline - now_ms();
+            if wait <= 0 {
+                return None;
             }
-            last = byte(25)?;
         }
-        if !plain {
-            return None;
+        const first = byte(wait)?;
+        if first == 27 {
+            var kind = byte(25);
+            if kind.is_none() {
+                return Key::Escape;
+            }
+            const alt = kind == 27;
+            if alt {
+                kind = byte(25);
+            }
+            if kind != '[' && kind != 'O' {
+                continue;
+            }
+            var last = byte(25)?;
+            var number: u32 = 0;
+            var plain = !alt;
+            while last >= 0x20 && last <= 0x3F {
+                if last >= '0' && last <= '9' && number < 10000 {
+                    number = number * 10 + (last - '0') as u32;
+                } else {
+                    plain = false;
+                }
+                last = byte(25)?;
+            }
+            if !plain {
+                continue;
+            }
+            const parsed: Key? = match (last, number) {
+                ('A', _) => Key::Up,
+                ('B', _) => Key::Down,
+                ('C', _) => Key::Right,
+                ('D', _) => Key::Left,
+                ('H', _) | ('~', 1 | 7) => Key::Home,
+                ('F', _) | ('~', 4 | 8) => Key::End,
+                ('~', 3) => Key::Delete,
+                ('~', 5) => Key::PageUp,
+                ('~', 6) => Key::PageDown,
+                default => None,
+            };
+            if parsed.is_some() {
+                return parsed;
+            }
+            continue;
         }
-        return match (last, number) {
-            ('A', _) => Key::Up,
-            ('B', _) => Key::Down,
-            ('C', _) => Key::Right,
-            ('D', _) => Key::Left,
-            ('H', _) | ('~', 1 | 7) => Key::Home,
-            ('F', _) | ('~', 4 | 8) => Key::End,
-            ('~', 3) => Key::Delete,
-            ('~', 5) => Key::PageUp,
-            ('~', 6) => Key::PageDown,
-            default => None,
+        return match first {
+            13 | 10 => Key::Enter,
+            9 => Key::Tab,
+            127 | 8 => Key::Backspace,
+            1..=7 | 11..=12 | 14..=26 => Key::Ctrl(first + 96),
+            default => Key::Char(first),
         };
     }
-    return match first {
-        13 | 10 => Key::Enter,
-        9 => Key::Tab,
-        127 | 8 => Key::Backspace,
-        1..=7 | 11..=12 | 14..=26 => Key::Ctrl(first + 96),
-        default => Key::Char(first),
-    };
 }
