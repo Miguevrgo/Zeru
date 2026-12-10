@@ -65,8 +65,8 @@ __zeru_stack:
 # so they are right for overlapping buffers too. Larger ones read the first
 # and last 64 bytes first, move the 64-byte blocks of the destination's
 # aligned middle away from the overlap, each read whole before it is
-# written, and write the two ends last; from 2 KiB a forward copy uses
-# rep movsb (fast on x86-64-v2+ ERMS CPUs).
+# written, and write the two ends last; from 2 KiB a forward copy is rep
+# movsb, which the processor runs fastest.
     .globl memcpy
     .type memcpy, @function
     .globl memmove
@@ -74,8 +74,6 @@ __zeru_stack:
 memcpy:
 memmove:
     mov %rdi, %rax
-    cmp %rsi, %rdi
-    je 9f
     cmp $16, %rdx
     ja 3f
     cmp $8, %rdx
@@ -405,55 +403,18 @@ memset:
 memcmp:
 bcmp:
     xor %eax, %eax
-    cmp %rsi, %rdi
-    je 4f
-    cmp $16, %rdx
-    jb 2f
+    test %rdx, %rdx
+    jz 2f
 1:
-    movdqu (%rdi), %xmm0
-    movdqu (%rsi), %xmm1
-    pcmpeqb %xmm1, %xmm0
-    pmovmskb %xmm0, %ecx
-    xor $0xffff, %ecx
-    jnz 3f
-    add $16, %rdi
-    add $16, %rsi
-    sub $16, %rdx
-    cmp $16, %rdx
-    jae 1b
-    test %rdx, %rdx
-    jz 4f
-    movdqu -16(%rdi,%rdx), %xmm0
-    movdqu -16(%rsi,%rdx), %xmm1
-    pcmpeqb %xmm1, %xmm0
-    pmovmskb %xmm0, %ecx
-    xor $0xffff, %ecx
-    jz 4f
-    bsf %ecx, %ecx
-    lea -16(%rdx,%rcx), %rcx
-    movzbl (%rdi,%rcx), %eax
-    movzbl (%rsi,%rcx), %edx
-    sub %edx, %eax
-    ret
-3:
-    bsf %ecx, %ecx
-    movzbl (%rdi,%rcx), %eax
-    movzbl (%rsi,%rcx), %edx
-    sub %edx, %eax
-    ret
-2:
-    test %rdx, %rdx
-    jz 4f
-5:
     movzbl (%rdi), %eax
     movzbl (%rsi), %ecx
     sub %ecx, %eax
-    jnz 4f
+    jnz 2f
     inc %rdi
     inc %rsi
     dec %rdx
-    jnz 5b
-4:
+    jnz 1b
+2:
     ret
 
 # The bytes before the first zero, for a loop LLVM recognises as strlen.
@@ -461,29 +422,13 @@ bcmp:
     .type strlen, @function
 strlen:
     mov %rdi, %rax
-    mov %rdi, %rcx
-    and $-16, %rax
-    and $15, %ecx
-    pxor %xmm0, %xmm0
-    movdqa (%rax), %xmm1
-    pcmpeqb %xmm0, %xmm1
-    pmovmskb %xmm1, %edx
-    shr %cl, %edx
-    test %edx, %edx
-    jnz 2f
 1:
-    add $16, %rax
-    movdqa (%rax), %xmm1
-    pcmpeqb %xmm0, %xmm1
-    pmovmskb %xmm1, %edx
-    test %edx, %edx
-    jz 1b
-    bsf %edx, %edx
-    add %rdx, %rax
-    sub %rdi, %rax
-    ret
+    cmpb $0, (%rax)
+    je 2f
+    inc %rax
+    jmp 1b
 2:
-    bsf %edx, %eax
+    sub %rdi, %rax
     ret
 
 # The x87 partial remainder, repeated until complete, is exact.

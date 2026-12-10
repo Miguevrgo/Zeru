@@ -950,50 +950,28 @@ fn __zeru_test_index() i64 {
 // `s` whole.
 fn __zeru_str_split(s: str, sep: str) Vec<str> {
     var parts: Vec<str> = Vec.new();
-    if sep.is_empty() {
-        parts.push(s);
-        return parts;
-    }
     var start: usize = 0;
-    while start <= s.len() {
-        match __zeru_str_find(s[start..], sep) {
-            Some(found) => {
-                parts.push(s[start..start + found]);
-                start += found + sep.len();
-            }
-            None => {
-                parts.push(s[start..]);
-                break;
-            }
+    var i: usize = 0;
+    while !sep.is_empty() && i + sep.len() <= s.len() {
+        if s[i..i + sep.len()] == sep {
+            parts.push(s[start..i]);
+            i += sep.len();
+            start = i;
+        } else {
+            i += 1;
         }
     }
+    parts.push(s[start..]);
     return parts;
 }
 
 // `s.find(t)`: where `t` first starts in `s`, or None.
 fn __zeru_str_find(s: str, t: str) usize? {
-    if t.is_empty() {
-        return 0;
-    }
     if t.len() > s.len() {
         return None;
     }
-    const first = t[0];
-    if t.len() == 1 {
-        for at in 0..s.len() {
-            if s[at] == first {
-                return at;
-            }
-        }
-        return None;
-    }
-    const last_at = t.len() - 1;
-    const last = t[last_at];
-    const limit = s.len() - t.len() + 1;
-    for at in 0..limit {
-        if s[at] == first && s[at + last_at] == last
-            && s[at + 1..at + last_at] == t[1..last_at]
-        {
+    for at in 0..s.len() - t.len() + 1 {
+        if s[at..at + t.len()] == t {
             return at;
         }
     }

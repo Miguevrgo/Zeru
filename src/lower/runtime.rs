@@ -936,23 +936,12 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         };
         let runtime = &self.program.runtime;
         let (write_bytes, flush) = (runtime.write_bytes, runtime.flush);
-        let last = pieces.len().saturating_sub(1);
+        let write_bytes = write_bytes.expect("print needs write_bytes");
         for (at, piece) in pieces.iter().enumerate() {
-            let fold = newline && at == last;
-            if !piece.is_empty() || fold {
-                let folded;
-                let data: &[u8] = if fold {
-                    folded = [piece.as_slice(), b"\n"].concat();
-                    &folded
-                } else {
-                    piece
-                };
-                let text = self.const_bytes(data);
-                let len = self.usize_type().const_int(data.len() as u64, false);
-                self.call_fn(
-                    write_bytes.expect("print needs write_bytes"),
-                    &[stream.into(), text.into(), len.into()],
-                );
+            if !piece.is_empty() {
+                let text = self.const_bytes(piece);
+                let len = self.usize_type().const_int(piece.len() as u64, false);
+                self.call_fn(write_bytes, &[stream.into(), text.into(), len.into()]);
             }
             if let Some(value) = values.get(at) {
                 let ty = self.operand_ty(value);
@@ -961,14 +950,9 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             }
         }
         if newline {
-            if pieces.is_empty() {
-                let text = self.const_bytes(b"\n");
-                let one = self.usize_type().const_int(1, false);
-                self.call_fn(
-                    write_bytes.expect("println needs write_bytes"),
-                    &[stream.into(), text.into(), one.into()],
-                );
-            }
+            let text = self.const_bytes(b"\n");
+            let one = self.usize_type().const_int(1, false);
+            self.call_fn(write_bytes, &[stream.into(), text.into(), one.into()]);
             self.call_fn(flush, &[stream.into()]);
         }
     }
