@@ -509,15 +509,28 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         let function = self
             .module
             .add_function(&symbol, fn_type, Some(Linkage::Internal));
-        // An aggregate argument points at a copy only the callee uses.
-        let noalias = Attribute::get_named_enum_kind_id("noalias");
+        // An aggregate argument points at a copy only the callee uses, and a
+        // reference at a live value: both can be read before they are used.
+        let attribute = |name: &str, value: u64| {
+            let kind = Attribute::get_named_enum_kind_id(name);
+            self.context.create_enum_attribute(kind, value)
+        };
         let first = usize::from(self.in_memory(body.locals[0].ty));
         for (at, decl) in body.locals[1..=body.arg_count].iter().enumerate() {
-            if !self.is_scalar(decl.ty) {
-                function.add_attribute(
-                    AttributeLoc::Param((first + at) as u32),
-                    self.context.create_enum_attribute(noalias, 0),
-                );
+            let pointee = match self.types().kind(decl.ty) {
+                TyKind::Ref(inner) | TyKind::RefMut(inner) => *inner,
+                _ if !self.is_scalar(decl.ty) => decl.ty,
+                _ => continue,
+            };
+            let llvm = self.llvm_ty(pointee);
+            let size = self.target.get_abi_size(&llvm);
+            let at = AttributeLoc::Param((first + at) as u32);
+            if pointee == decl.ty {
+                function.add_attribute(at, attribute("noalias", 0));
+            }
+            function.add_attribute(at, attribute("nonnull", 0));
+            if size > 0 {
+                function.add_attribute(at, attribute("dereferenceable", size));
             }
         }
         function
