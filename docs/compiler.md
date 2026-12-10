@@ -11,10 +11,10 @@ source ─▶ lexer ─▶ parser ─▶ items ─▶ check ─▶ mir ─▶ lo
 
 | Pass | Files | Produces |
 |---|---|---|
-| Driver | `driver.rs` | Loads the prelude, the root file and every imported module, runs the passes, has LLVM optimize and emit an object file, and links it statically with no libc: `lower/start.s` gives the entry point and the few functions LLVM calls by name |
-| Lexer, parser | `lexer.rs`, `parser.rs`, `ast.rs` | A token list per file, which the parser walks with one cursor into a syntax tree. The tree is never changed after parsing |
+| Driver | `main.rs`, `driver.rs` | Loads the prelude, the root file and every imported module, runs the passes, has LLVM optimize and emit an object file, and links it statically with no libc: `lower/start.s` gives the entry point and the few functions LLVM calls by name |
+| Lexer, parser | `token.rs`, `lexer.rs`, `parser.rs`, `ast.rs` | A token list per file, which the parser walks with one cursor into a syntax tree. The tree is never changed after parsing |
 | Items | `items.rs` | A `DefId` for every function, method, struct, enum, trait and constant, and a scope per module |
-| Check | `check/` | The typed IR of every function instance, or the errors |
+| Check | `ty.rs`, `tir.rs`, `check/` | The typed IR of every function instance, or the errors |
 | MIR | `mir/` | Each function as a graph of basic blocks, borrow checked, its drops elaborated |
 | Lower | `lower/` | An LLVM module, with debug info from `lower/debug.rs` |
 | Errors | `errors.rs` | Every message with its span, a label for that spot, notes at the other spots that explain it, and help with the edit that fixes it, printed with the source lines or as JSON for editors. `check/suggest.rs` finds what an unknown name meant: the closest name, the name another language uses, or the std import |
@@ -48,9 +48,9 @@ error it reports carries a note pointing at the call that asked for it.
 
 `check/body.rs` checks one instance in a function context (`FnCx`). Locals are
 numbered `LocalId`s. Expressions are in `expr.rs`, calls and built-in methods
-in `call.rs`, the type arguments of a generic call in `infer.rs`, `match`
-in `pattern.rs`, and constant evaluation, at the width of
-each integer type, in `consts.rs`. A global constant that calls functions is
+in `call.rs`, type resolution in `types.rs`, SIMD checks in `simd.rs`, the type
+arguments of a generic call in `infer.rs`, `match` in `pattern.rs`, and
+constant evaluation, at the width of each integer type, in `consts.rs`. A global constant that calls functions is
 run by `eval.rs`, an interpreter over the typed IR of plain data, which
 checks the instances it reaches on the spot and gives the value back as
 literals.
@@ -59,10 +59,10 @@ The checker decides what each expression means, and nothing about where
 values go afterwards:
 
 - Whether a value is read or moved depends on its type: a value that owns
-  memory is moved, plain data is copied. Moving out of a field, an element,
-  a pointer or a view (a `match` binding, `self`) is an error here, since it
-  needs no flow. Whether a moved local is used again is the borrow
-  checker's question.
+  memory is moved, plain data is copied. Moving out of a field (unless of a
+  temporary without `drop`), an element, a pointer or a view (a `match` binding,
+  `self`) is an error here, since it needs no flow. Whether a moved local is
+  used again is the borrow checker's question.
 - As it walks, `FnCx::diverges` says whether control can reach the current
   point: a `return`, `break`, `continue`, `exit` or `assert(false)` sets
   it, an `if` diverges when both branches do, a `match` when every arm
@@ -76,7 +76,8 @@ Two rules keep errors from cascading:
   accepts it silently, so one mistake is reported once.
 - A value goes where a type is wanted only through `coerce`. That one function
   decides whether it fits, and records how: unchanged, retyped between pointer
-  kinds, or wrapped in `Some`.
+  kinds, `String` to `str` or `str` to `&String`, `&Vec`/`&Array` to slices, or
+  wrapped in `Some` or `Ok`.
 
 ## Closures
 

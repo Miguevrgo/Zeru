@@ -49,12 +49,13 @@ is likely a mistake. A warning never stops a build:
 | Warning | Example |
 |---|---|
 | a variable never read | `const count = 0;` and no read of `count` |
-| a `var` that never changes, which could be `const` | `var name = "Ann";` and no assignment to `name` |
+| a `var` variable, parameter or `var self` that never changes, which could be `const` | `var name = "Ann";` and no assignment to `name` |
 | a private function or constant never used | `fn helper() { }` that nothing calls |
 | an import nothing uses | `import std.fs;` and no `fs::` in the file |
 | a returned value left unused | `v.pop();`; `var _ = v.pop();` drops it on purpose |
 | code after `return`, `break`, `continue`, `exit` or `assert(false)` | `return; println("done");` |
 | a comparison known before it runs | `x == x`, `n >= 0` with `n` unsigned |
+| dividing or taking a remainder by zero | `n / 0`, `n % 0` |
 | a value assigned to itself | `x = x;` |
 | a cast to the type the value already has | `n as i32` with `n` an `i32` |
 | a function that calls itself on every path | `fn f() i32 { return f(); }` |
@@ -139,6 +140,6 @@ CI step.
 ## Editors
 
 The [zeru-editors](https://github.com/Miguevrgo/zeru-editors) repository
-has highlighting for Neovim, Vim, Emacs and VS Code, and a language server
-for Neovim and Emacs: errors as you type, documentation on hover, go to
+has highlighting for Neovim, Vim, Emacs, Kakoune and VS Code, and a language server
+for Neovim, Emacs and Kakoune: errors as you type, documentation on hover, go to
 definition, references, rename and completion.

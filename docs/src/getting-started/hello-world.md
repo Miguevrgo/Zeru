@@ -92,9 +92,9 @@ println("{} ({} bytes)", message, message.len()); // 3 of 10 done (12 bytes)
 
 ## Comments
 
-Comments start with `//` and run to the end of the line. A comment right
-above a function, struct or constant is its documentation, shown by
-editors:
+Comments start with `//` and run to the end of the line, or span lines with
+`/* ... */` (not nested). A `//` comment right above a function, struct or
+constant is its documentation, shown by editors:
 
 ```zeru
 // Returns `n` times two.

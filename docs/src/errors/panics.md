@@ -7,10 +7,10 @@ a panic. It writes what went wrong and where to the standard error, writes
 out anything still waiting to be printed, and ends the process with the
 `SIGABRT` signal:
 
-```zeru,ignore
+```zeru,fails
 fn main() {
-    var list: Vec<i32> = Vec[1, 2, 3];
-    var i: usize = 5;
+    const list: Vec<i32> = Vec[1, 2, 3];
+    const i: usize = 5;
     println("{}", list[i]);
 }
 ```
@@ -31,8 +31,9 @@ What panics:
 | `unwrap()` on an error, `unwrap_err()` on a success | `unwrap on Err`, `unwrap_err on Ok` |
 | shifting by the integer's bit width or more | `shift by the operand's width or more` |
 | dereferencing a null pointer | `null pointer dereference` |
-| no memory left | `out of memory` |
-| the stack running out: calls nested too deep, as endless recursion, or locals too big for it | `stack overflow`, with no place in the source |
+| no memory left | `out of memory`, with no place in the source (exits with status 134) |
+| the stack running out: calls nested too deep, as endless recursion, or locals too big for it | `stack overflow: calls nested too deep, or locals too big for the stack`, with no place in the source |
+| accessing unmapped memory through a bad pointer | `invalid memory access`, with no place in the source |
 
 ## assert
 
@@ -42,13 +43,13 @@ as written:
 
 ```zeru,ignore
 fn average(values: &Vec<f64>) f64 {
-    assert(values.len() > 0);
+    assert(!values.is_empty());
     return values.sum() / values.len() as f64;
 }
 ```
 
 ```text
-panic at main.zr:2:5: assertion failed: values.len() > 0
+panic at main.zr:2:5: assertion failed: !values.is_empty()
 ```
 
 A message of your own goes after the condition, with `{}` like `println`.

@@ -7,7 +7,7 @@ import std.math;
 | Item | Gives |
 |---|---|
 | `PI`, `E`, `TAU` | the constants, as `f64` |
-| `min(a, b)`, `max(a, b)` | the smaller or larger of two numbers |
+| `min(a, b)`, `max(a, b)` | the smaller or larger of two ordered values |
 | `clamp(value, low, high)` | `value` held between `low` and `high` |
 | `abs(n)` | `n` without its sign |
 | `pow(base, exp)` | `base` to the power `exp` (a `u32`) |
@@ -15,9 +15,10 @@ import std.math;
 | `is_power_of_two(n)` | whether `n` is 1, 2, 4, 8... |
 | `div_euclid(a, b)`, `mod_euclid(a, b)` | division and remainder that never give a negative remainder |
 
-They work for any number type the arguments share, except
-`div_euclid`, which takes integers only, `sqrt`, which takes `f32` or `f64`,
-and `is_power_of_two`, which takes a `u64`.
+`min`, `max` and `clamp` work for any ordered type (`T: Ord`: numbers,
+text, tuples, structs and dataless enums). The rest work for any number type
+the arguments share, except `div_euclid`, which takes integers only, `sqrt`,
+which takes `f32` or `f64`, and `is_power_of_two`, which takes a `u64`.
 `div_euclid` panics when `b` is 0, and on the most negative integer of
 its type divided by -1, whose quotient does not fit.
 

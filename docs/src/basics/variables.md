@@ -121,7 +121,7 @@ A `u8` also converts to the `str` of that one byte: `'a' as str` is `"a"`, and a
 
 Arithmetic that does not fit its type stops the program:
 
-```zeru,ignore
+```zeru,fails
 fn main() {
     var level: u8 = 255;
     level += 1;
@@ -184,7 +184,7 @@ Escapes: `\n` (new line), `\t` (tab), `\r`, `\0`, `\\`, `\'`, `\"` and
 | `== != < <= > >=` | comparison |
 | `&& \|\| !` | logic on `bool` |
 | `& \| ^ << >> !` | bits on integers (`!` flips every bit) |
-| `= += -= *= /= %= &= \|= ^= <<= >>=` | assignment |
+| `= += -= *= /= %= +%= -%= *%= &= \|= ^= <<= >>=` | assignment |
 
 `>>` on a signed integer keeps the sign; on an unsigned one it fills with
 zeros. The amount of a shift can be any integer type, and the result has

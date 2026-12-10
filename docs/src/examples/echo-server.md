@@ -59,7 +59,7 @@ rest.
 `accept` will not block. Any other index is a client that sent data, or
 closed its end. `read` then returns the data, or 0 when the client left.
 
-**Borrowing a client.** `var client = &clients[index - 1];` reads and
+**Borrowing a client.** `const client = &clients[index - 1];` reads and
 writes through a reference, without taking the stream out of the `Vec`.
 
 **Removing clients.** Closed clients are not removed inside the loop, where

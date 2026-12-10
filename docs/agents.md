@@ -37,7 +37,7 @@ generated code come before fewer lines.
   same, and a programmer's mistake there is undefined behaviour, on purpose.
 - **Platform.** Linux x86-64-v2, one thread, static executables with no
   libc. No Windows, no threads.
-- **Tooling.** `zeru build | run | test | check | fmt`. The language server
+- **Tooling.** `zeru build | run | test | check | fmt | clean | update`. The language server
   lives in the `zeru-editors` repository with its own parser and must follow
   every language change; none of its code comes here.
 

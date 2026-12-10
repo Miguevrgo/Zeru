@@ -80,5 +80,6 @@ fn main() {
 ```
 
 Some things are always there, without an import: `print` and its
-siblings, `assert`, `exit`, `replace`, `zip`, `Vec`, `String`, the methods of `str`,
-optionals and results, and the error codes like `ENOENT`.
+siblings, `format`, `assert`, `exit`, `replace`, `zip`, `Array`, `Vec`,
+`String`, the methods of `str`, optionals and results, and the error codes
+like `ENOENT`.

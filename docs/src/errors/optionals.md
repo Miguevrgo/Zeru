@@ -36,6 +36,7 @@ is an `i32`.
 |---|---|
 | `is_some()`, `is_none()` | whether there is a value |
 | `unwrap()` | the value; stops the program with a panic on `None` |
+| `copy()` | on `(&T)?`: a `T?` holding a copy of the value, or `None` |
 
 `==` and `!=` compare a `T?` with a value or with another `T?`: two are
 equal when both are `None` or both hold equal values. Whether it holds a
@@ -89,7 +90,9 @@ fn main() {
 ## Optional references
 
 Lookups that point into a collection, like `Vec.get` or `HashMap.get`,
-return an optional reference, `(&T)?`. `*` reads the value once it is out:
+return an optional reference, `(&T)?`. `*` reads the value once it is out,
+and `.copy()` turns a `(&T)?` into an owned `T?` by copying the value when
+present:
 
 ```zeru
 const scores: Vec<i32> = Vec[10, 20];
@@ -97,4 +100,5 @@ const second = scores.get(1);
 if second.is_some() {
     println("{}", *second.unwrap()); // 20
 }
+println("{}", scores.get(1).copy() == 20); // true
 ```

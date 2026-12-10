@@ -4,8 +4,7 @@
 system monitor or a game does: raw mode, the size of the screen, the
 cursor, clearing, and reading keys as they are pressed.
 
-```zeru,ignore
-import std.term;
+```zeru,check
 import std.term::{Key};
 
 fn main() {
@@ -61,7 +60,8 @@ all, so a screen drawn and then flushed appears at once, without flicker.
 ## Keys
 
 `key(ms)` gives the next key pressed, waiting up to `ms` milliseconds, or
-for ever when `ms` is 0; `None` when none came. A key is a `Key`:
+forever when `ms` is 0; `None` when the wait times out or input ends (unlisted
+keys such as F1 are skipped). A key is a `Key`:
 `Char(byte)` for a letter, digit or sign, `Ctrl(letter)`, `Enter`, `Tab`,
 `Backspace`, `Escape`, the arrows `Up`, `Down`, `Left` and `Right`,
 `Home`, `End`, `PageUp`, `PageDown` and `Delete`.

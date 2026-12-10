@@ -31,7 +31,7 @@ println("{}", os::args().len() >= 1); // true
 | `read_stdin() String!` | all of the standard input |
 
 ```zeru,ignore
-var line = os::stdin().read_line().unwrap();
+const line = os::stdin().read_line().unwrap();
 ```
 
 ## Time

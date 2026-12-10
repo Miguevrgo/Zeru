@@ -152,7 +152,7 @@ fn parse(..) i64! { return 3; ... return Err(EINVAL); }
 fn save(..) ! { ... return Ok(); ... }        // success or an error code
 const done: ! = save(..);                     // ! goes wherever a type does: a field, Vec<!>
 const found = if hit { n } else { None };     // n: i32 makes it i32?
-x.is_some()  x.is_none()  x.is_ok()  x.is_err()  x.unwrap()  x.unwrap_err()
+x.is_some()  x.is_none()  x.is_ok()  x.is_err()  x.unwrap()  x.unwrap_err()  r.copy()
 x == 3  x != y                    // a T? compared with a value or another T?
 const n = parse(text)!;  // returns the error from this function
 save(path);              // error: a result is never ignored
@@ -161,6 +161,8 @@ match r { Ok(v) => .., Err(code) => .. }
 match o { Some(v) => .., None => .. }
 assert(n > 0);  assert(n > 0, "n is {}", n);  exit(1);
 ```
+
+## Tests ([more](tools/command.md#tests))
 
 ```zeru,ignore
 #test {                          // once, at the end of the file

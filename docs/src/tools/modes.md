@@ -1,6 +1,6 @@
 # Build Modes
 
-`zeru build` and `zeru run` compile in one of three modes:
+`zeru build`, `zeru run` and `zeru test` compile in one of three modes:
 
 ```sh
 zeru run main.zr                 # debug

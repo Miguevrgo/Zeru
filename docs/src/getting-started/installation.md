@@ -52,7 +52,7 @@ highlighting. With [lazy.nvim](https://github.com/folke/lazy.nvim):
 { "Miguevrgo/zeru-editors", lazy = false, build = "cargo build --release --manifest-path server/Cargo.toml" }
 ```
 
-Emacs gets highlighting, indentation and the same language server through eglot; Vim and
-VS Code get highlighting. Setup for every editor:
+Emacs (eglot) and Kakoune (kakoune-lsp) get highlighting and the same language
+server; Vim and VS Code get highlighting. Setup for every editor:
 
 [github.com/Miguevrgo/zeru-editors](https://github.com/Miguevrgo/zeru-editors)
