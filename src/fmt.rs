@@ -1432,6 +1432,10 @@ fn f(g: (fn(i32) i32)?, t: (i32,)) {
         1 => 2,
         default => 3,
     });
+    const _p = (fn(x: i32) i32 {
+        return x;
+    });
+    // after the closure
 }
 
 #test {}

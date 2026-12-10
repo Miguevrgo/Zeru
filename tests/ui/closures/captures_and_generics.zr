@@ -99,4 +99,11 @@ fn main() {
     println("{}", shelf.count_if(fn(s) s.len() == 2));
     println("{}", apply_to(3, fn(x) x * 2));
     println("{} {}", halved(4).unwrap(), halved(3).is_none());
+    const n = 0;
+    var counts = Vec.new();
+    counts.push(n);
+    const size = fn() usize {
+        return counts.len();
+    };
+    println("{}", size());
 }

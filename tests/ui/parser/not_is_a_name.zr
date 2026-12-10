@@ -1,0 +1,7 @@
+fn twice(not: i32) i32 {
+    return not * 2;
+}
+fn main() {
+    const not = [3, 4];
+    println("{} {}", not[1], twice(not[0]));
+}

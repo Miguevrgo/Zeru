@@ -6,4 +6,6 @@ fn main() {
     var e: u16 = 0;
     e = 65535 + 1;
     var f: f32 = 1e40;
+    var g = 1;
+    g = 1 << 40;
 }

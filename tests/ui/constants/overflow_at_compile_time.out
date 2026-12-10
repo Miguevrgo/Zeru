@@ -42,4 +42,11 @@ Error: Literal 1e40 does not fit in f32
    │                  ──┬─
    │                    ╰─── Literal 1e40 does not fit in f32
 ───╯
+Error: Shift by 40 is out of range for i32
+    ╭─[ tests/ui/constants/overflow_at_compile_time.zr:10:9 ]
+    │
+ 10 │     g = 1 << 40;
+    │         ───┬───
+    │            ╰───── Shift by 40 is out of range for i32
+────╯
 [-] Error: aborting due to previous error
