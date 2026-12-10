@@ -1319,6 +1319,7 @@ impl<'a> Checker<'a> {
         };
         let write_all = self.prelude_fn("__zeru_write_all");
         let flush = method(self, stream, "flush")?;
+        let end_line = method(self, stream, "end_line")?;
         let alloc = method(self, heap, "alloc")?;
         let realloc = method(self, heap, "realloc")?;
         let str_cmp = self.prelude_fn("__zeru_str_cmp");
@@ -1340,6 +1341,7 @@ impl<'a> Checker<'a> {
             write_uint,
             write_float,
             flush,
+            end_line,
             heap: heap_ty,
             alloc,
             realloc,

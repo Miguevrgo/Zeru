@@ -3,7 +3,8 @@
 //
 // print(), println(), eprint(), eprintln() are compiler built-ins
 // that use implicit OutStream buffers (4KB each for stdout/stderr).
-// println/eprintln automatically flush after writing.
+// A line goes out at once to a terminal and to stderr; to a file or a
+// pipe, stdout waits until its buffer fills or the program ends.
 
 const SYS_READ: i64 = 0;
 const SYS_WRITE: i64 = 1;
@@ -12,6 +13,8 @@ const SYS_MMAP: i64 = 9;
 const SYS_MREMAP: i64 = 25;
 const SYS_MUNMAP: i64 = 11;
 const SYS_EXIT: i64 = 60;
+const SYS_IOCTL: i64 = 16;
+const TCGETS: i64 = 21505;
 const SYS_FCNTL: i64 = 72;
 const SYS_POLL: i64 = 7;
 
@@ -156,6 +159,21 @@ fn syscall6(nr: i64, arg1: i64, arg2: i64, arg3: i64, arg4: i64, arg5: i64, arg6
 struct OutStream {
     fd: i32,
     text: String,
+    tty: u8,
+
+    // What println does at the end of its line: 0 in `tty` is not yet
+    // asked, 1 a terminal or stderr, 2 anything else.
+    fn end_line(var self) i64 {
+        if self.tty == 0 {
+            var mode: Array<u8, 64> = [0; 64];
+            const asked = syscall3(SYS_IOCTL, self.fd as i64, TCGETS, (&var mode[0]) as i64);
+            self.tty = if self.fd == 2 || asked == 0 { 1 } else { 2 };
+        }
+        if self.tty == 1 {
+            return self.flush();
+        }
+        return 0;
+    }
 
     fn flush(var self) i64 {
         if self.fd < 0 {
@@ -743,7 +761,7 @@ fn __zeru_shortest<N>(
 
 // A stream that keeps what is written to it, for `format`.
 fn __zeru_text_stream() OutStream {
-    return OutStream { fd: -1, text: String.new() };
+    return OutStream { fd: -1, text: String.new(), tty: 2 };
 }
 
 // What `out` kept.

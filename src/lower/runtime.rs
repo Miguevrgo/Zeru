@@ -939,7 +939,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             Sink::Text(place) => self.place(place),
         };
         let runtime = &self.program.runtime;
-        let (write_bytes, flush) = (runtime.write_bytes, runtime.flush);
+        let (write_bytes, end_line) = (runtime.write_bytes, runtime.end_line);
         let write_bytes = write_bytes.expect("print needs write_bytes");
         for (at, piece) in pieces.iter().enumerate() {
             if !piece.is_empty() {
@@ -957,7 +957,7 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             let text = self.const_bytes(b"\n");
             let one = self.usize_type().const_int(1, false);
             self.call_fn(write_bytes, &[stream.into(), text.into(), one.into()]);
-            self.call_fn(flush, &[stream.into()]);
+            self.call_fn(end_line, &[stream.into()]);
         }
     }
 

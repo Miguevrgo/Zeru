@@ -47,6 +47,7 @@ pub struct Runtime {
     pub write_uint: Option<FnId>,
     pub write_float: Option<FnId>,
     pub flush: FnId,
+    pub end_line: FnId,
     pub heap: Ty,
     pub alloc: FnId,
     pub realloc: FnId,

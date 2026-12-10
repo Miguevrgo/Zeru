@@ -206,7 +206,7 @@ fn fixed_locals(body: &Body) -> Vec<Option<&Constant>> {
 /// plus the runtime helpers, `drop`s, and `__copy`s that reachable MIR uses.
 fn reached(program: &Program, bodies: &[Body]) -> Vec<bool> {
     let runtime = &program.runtime;
-    let mut work: Vec<FnId> = [runtime.flush, runtime.write_all]
+    let mut work: Vec<FnId> = [runtime.flush, runtime.end_line, runtime.write_all]
         .into_iter()
         .chain(program.tests.iter().copied())
         .chain(runtime.test_index)

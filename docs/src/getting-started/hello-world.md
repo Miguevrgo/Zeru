@@ -9,7 +9,8 @@ fn main() {
 ```
 
 Every program starts in `main`. `println` writes a line to the standard
-output.
+output: at once to a terminal, and in large blocks to a file or a pipe,
+the last one when the program ends.
 
 Compile and run it in one step:
 

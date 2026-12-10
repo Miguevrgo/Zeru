@@ -7,6 +7,7 @@
 - `Array<T, N>` and `Vec<T>` implement `Eq`, `Ord`, and `Hash` when `T` does.
 
 ### Std
+- `println` writes stdout in 4 KiB blocks when it is not a terminal; `sort` moves elements around a hole and returns at once on sorted or reversed input.
 - `combinations(k)`, `combinations_with_replacement(k)` and `permutations(k)` on Vecs, arrays and slices.
 - HashSet `entries()` copies the members into a Vec.
 - `VecDeque.with_capacity(n)`.
@@ -15,7 +16,7 @@
 - `std.regex` supports lazy quantifiers (`*?`, `+?`, `??`, `{n,m}?`), escaped character-class endpoints, fast `^`-anchored search and capture-free `is_match`.
 - Faster `fs::read_file`, in-place `File.read_line` shifting, single-probe `HashMap` insert and capacity-preserving `HashMap.clear()`.
 - Tighter `T!` and data-enum layouts, faster `Heap` size-class lookup and `mremap`, and skipped drop/copy/shrink allocator calls on empty Vecs.
-- Demand-driven stdlib checking and tighter lowering reachability, static relocation codegen, deduplicated constant strings, SSE2 `memcmp`/`bcmp`/`strlen`, faster `str.find`/`split`, `println` newline folding, pairwise float `simd::sum`, and short-circuit compound comparisons.
+- Demand-driven stdlib checking and tighter lowering reachability, static relocation codegen, deduplicated constant strings, pairwise float `simd::sum`, and short-circuit compound comparisons.
 
 ### Fixed
 - Borrow checker tracks `&var [T]` and composite `&var` parameters, `VecExtend` loans, `Sink::Text` mutations, and promotes the exact borrowed temporary.
