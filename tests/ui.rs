@@ -123,12 +123,14 @@ fn observe(source: &Path, mode: &str, scratch: &Path) -> String {
     let stdout = drain(child.stdout.take().unwrap());
     let stderr = drain(child.stderr.take().unwrap());
     let deadline = Instant::now() + Duration::from_secs(20);
+    let mut wait = Duration::from_micros(200);
     while child.try_wait().unwrap().is_none() {
         if Instant::now() > deadline {
             child.kill().unwrap();
             break;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(Duration::from_millis(5));
     }
     let ran = child.wait().unwrap();
     use std::os::unix::process::ExitStatusExt;
@@ -171,16 +173,25 @@ fn diff(expected: &str, actual: &str) -> String {
     out
 }
 
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Run `check` over `jobs` on every core, collecting the failures it reports.
 fn run_all<T: Sync>(jobs: &[T], check: impl Fn(&T, &Path) -> Option<String> + Sync) {
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     static RUNS: AtomicUsize = AtomicUsize::new(0);
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
-    let scratch = std::env::temp_dir().join(format!("zeru-ui-{}-{run}", std::process::id()));
+    let scratch =
+        TempDir(std::env::temp_dir().join(format!("zeru-ui-{}-{run}", std::process::id())));
     std::thread::scope(|scope| {
         for worker in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
-            let (next, failures, check, scratch) = (&next, &failures, &check, &scratch);
+            let (next, failures, check, scratch) = (&next, &failures, &check, &scratch.0);
             scope.spawn(move || {
                 while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                     if let Some(failure) = check(job, &scratch.join(worker.to_string())) {
@@ -190,7 +201,7 @@ fn run_all<T: Sync>(jobs: &[T], check: impl Fn(&T, &Path) -> Option<String> + Sy
             });
         }
     });
-    let _ = std::fs::remove_dir_all(&scratch);
+    drop(scratch);
     let failures = failures.into_inner().unwrap();
     assert!(
         failures.is_empty(),
@@ -223,6 +234,7 @@ fn ui() {
             if checked && mode == "--release-fast" {
                 continue;
             }
+            let _ = std::fs::remove_dir_all(scratch);
             let actual = observe(source, mode, scratch);
             if bless && mode.is_empty() {
                 std::fs::write(&snapshot, &actual).unwrap();
@@ -253,8 +265,10 @@ fn examples() {
     run_all(&programs, |source, scratch| {
         let name = source.strip_prefix(root()).unwrap().display();
         MODES.iter().find_map(|mode| {
+            let _ = std::fs::remove_dir_all(scratch);
             let seen = observe(source, mode, scratch);
-            (!seen.starts_with("status: exit 0\n")).then(|| format!("{name} {mode}\n{seen}"))
+            let ok = seen.starts_with("status: exit 0\n") && !seen.contains("-- warnings");
+            (!ok).then(|| format!("{name} {mode}\n{seen}"))
         })
     });
 }
@@ -375,13 +389,14 @@ fn docs() {
             return (!passed).then(|| format!("{}\n{stderr}", block.name));
         }
         let seen = observe(Path::new("main.zr"), "", scratch);
-        let exited = seen.starts_with("status: exit 0\n") && !seen.contains("-- warnings");
+        let ok = seen.starts_with("status: exit 0\n");
+        let exited = ok && !seen.contains("-- warnings");
         let text: Option<Vec<&str>> = block
             .text
             .as_ref()
             .map(|text| text.lines().filter(|l| !l.is_empty()).collect());
         let passed = match (block.tag.as_str(), text) {
-            (",fails", text) => !exited && text.is_none_or(|text| shows(&seen, &text)),
+            (",fails", text) => !ok && text.is_none_or(|text| shows(&seen, &text)),
             (_, Some(text)) => exited && shows(&seen, &text),
             _ => {
                 let wanted: Vec<&str> = block
