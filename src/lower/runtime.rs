@@ -624,7 +624,11 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         let at = self.operand(at).imm().into_int_value();
         let (vec, ty, elem) = self.vec_at(place);
         if self.checked() {
-            let cap = self.load_field(vec, ty, 2).into_int_value();
+            let bound = match self.types().kind(ty) {
+                TyKind::Vec(_) => 2,
+                _ => 1,
+            };
+            let cap = self.load_field(vec, ty, bound).into_int_value();
             let oob = self
                 .builder
                 .build_int_compare(IntPredicate::UGE, at, cap, "oob")

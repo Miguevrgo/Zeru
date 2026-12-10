@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 use inkwell::{
     OptimizationLevel,
+    attributes::{Attribute, AttributeLoc},
     basic_block::BasicBlock,
     builder::Builder,
     context::Context,
@@ -488,8 +489,21 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             true => format!("{}.zeru", body.symbol),
             false => body.symbol.clone(),
         };
-        self.module
-            .add_function(&symbol, fn_type, Some(Linkage::Internal))
+        let function = self
+            .module
+            .add_function(&symbol, fn_type, Some(Linkage::Internal));
+        // An aggregate argument points at a copy only the callee uses.
+        let noalias = Attribute::get_named_enum_kind_id("noalias");
+        let first = usize::from(self.in_memory(body.locals[0].ty));
+        for (at, decl) in body.locals[1..=body.arg_count].iter().enumerate() {
+            if !self.is_scalar(decl.ty) {
+                function.add_attribute(
+                    AttributeLoc::Param((first + at) as u32),
+                    self.context.create_enum_attribute(noalias, 0),
+                );
+            }
+        }
+        function
     }
 
     pub(super) fn func(&self, id: FnId) -> FunctionValue<'ctx> {
@@ -753,7 +767,9 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
             }
             let address = match arg {
                 Operand::Move(place)
-                    if self.is_slot(place) && !self.fixed[place.local.0 as usize] =>
+                    if self.is_slot(place)
+                        && !self.fixed[place.local.0 as usize]
+                        && dest.is_none_or(|dest| dest.local != place.local) =>
                 {
                     self.place(place)
                 }

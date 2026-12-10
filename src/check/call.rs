@@ -2316,6 +2316,10 @@ impl FnCx<'_, '_> {
         let vec = self.expr(arg, None);
         let ty = vec.ty;
         let inner = match (self.cx.types.kind(ty), mutable) {
+            (TyKind::SliceMut(elem), _) | (TyKind::Slice(elem), false) => {
+                let elem = *elem;
+                return Some((vec, elem));
+            }
             (TyKind::RefMut(inner), _) => *inner,
             (TyKind::Ref(inner), false) => *inner,
             _ => {

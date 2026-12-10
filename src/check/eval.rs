@@ -1389,6 +1389,24 @@ impl Eval<'_, '_> {
                     false => Value::Float(x.sqrt()),
                 }
             }
+            Builtin::SlotTake | Builtin::SlotPut => {
+                let value = self.expr(&args[0])?;
+                let Some(Seq::Elems(base, start, len)) = self.seq_of(value) else {
+                    return cannot("use a Vec or a String: they live on the heap", span);
+                };
+                let at = inside(self.int(&args[1])?, len, span)?;
+                let Element::Place(loc) = Seq::Elems(base, start, len).element(at) else {
+                    unreachable!("an element of an array is a place")
+                };
+                match builtin {
+                    Builtin::SlotTake => self.get(&loc),
+                    _ => {
+                        let item = self.expr(&args[2])?;
+                        self.set(&loc, item);
+                        Value::Void
+                    }
+                }
+            }
             Builtin::Flush => return cannot("print", span),
             Builtin::Simd(_) => return cannot("use std.simd", span),
             _ => return cannot("use a Vec or a String: they live on the heap", span),
