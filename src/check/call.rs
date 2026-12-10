@@ -124,10 +124,10 @@ impl FnCx<'_, '_> {
                 self.named_call(name, function.span, type_args, args, expected, span),
                 name,
             ),
-            ExpressionKind::Get { object, name } => (
-                self.method_call(object, name, type_args, args, expected, span),
-                name,
-            ),
+            ExpressionKind::Get { object, name } => {
+                let call = self.method_call(object, name, type_args, args, expected, span);
+                (self.fuse_consumer(&call).unwrap_or(call), name)
+            }
             ExpressionKind::Try {
                 operator: Token::Bang,
                 value,

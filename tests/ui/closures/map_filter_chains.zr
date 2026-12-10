@@ -1,0 +1,33 @@
+fn main() {
+    const v: Vec<i32> = Vec[3, 1, 4, 1, 5, 9, 2, 6];
+    const k = 2;
+    println(
+        "{} {}",
+        v.filter(fn(x) x > 2).map(fn(x) x * k).sum(),
+        v[1..].map(fn(x) x - 1).filter(fn(x) x > 0).product(),
+    );
+    println("{} {}", v.map(fn(x) x * 3).filter(fn(x) x > 10).len(), v.map(fn(x) -x).min());
+    println("{} {}", v.filter(fn(x) x > 100).max(), v.map(fn(x) x * 2).any(fn(x) x == 18));
+    var total = 0;
+    for x in v.filter(fn(x) x != 1).map(fn(x) x * 10).filter(fn(x) x < 90) {
+        if x == 40 {
+            continue;
+        }
+        total += x;
+    }
+    println("{}", total);
+    const kept = v.map(fn(x) {
+        print("m{} ", x);
+        return x;
+    }).filter(fn(x) {
+        print("f{} ", x);
+        return x > 4;
+    }).sum();
+    println("{}", kept);
+    const names = Vec[String.from("ab"), String.from("cde"), String.from("f")];
+    println("{}", names.filter(fn(s) s.len() > 1).map(fn(s) s.len()).sum());
+    for n in names.map(fn(s) s.len()).filter(fn(n) n < 3) {
+        print("{} ", n);
+    }
+    println("");
+}

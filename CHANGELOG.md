@@ -16,6 +16,7 @@
 - `std.regex` supports lazy quantifiers (`*?`, `+?`, `??`, `{n,m}?`), escaped character-class endpoints, fast `^`-anchored search and capture-free `is_match`.
 - Faster `fs::read_file`, in-place `File.read_line` shifting, single-probe `HashMap` insert and capacity-preserving `HashMap.clear()`.
 - Tighter `T!` and data-enum layouts, faster `Heap` size-class lookup and `mremap`, and skipped drop/copy/shrink allocator calls on empty Vecs.
+- Chains of `map` and `filter` that a `for` walks or that end in `sum`, `product`, `min`, `max`, `len`, `any` or `all` run as one loop with no Vec.
 - Demand-driven stdlib checking and tighter lowering reachability, static relocation codegen, deduplicated constant strings, pairwise float `simd::sum`, and short-circuit compound comparisons.
 
 ### Fixed
@@ -28,6 +29,7 @@
 - `TcpStream.connect_timeout` restores blocking mode when the connection succeeds immediately.
 - `os::stdin` documentation and examples are attached to `stdin()` again.
 - `Vec<String>.min()` and `.max()` now work for owning `Ord` types.
+- `for x in v.filter(f)` makes its Vec when the loop changes what `f` or `v` reads through a reference.
 - `zeru fmt` handles `(fn(..) T)?`, single-element tuple patterns `(x,)`, comments after `#test`, and comments inside imports, 1-tuples and closure parameters.
 - `fn(...)` types now parse inside slices and nested generics.
 - Tuple destructuring type errors point at the right span and no longer duplicate or cascade.

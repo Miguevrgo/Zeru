@@ -34,4 +34,11 @@ fn main() {
         print("{} ", n);
     }
     println("");
+    var floor = 2;
+    const seen = &floor;
+    for n in v.filter(fn(x) x > *seen) {
+        floor = 6;
+        print("{} ", n);
+    }
+    println("");
 }

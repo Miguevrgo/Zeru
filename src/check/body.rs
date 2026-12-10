@@ -5,7 +5,8 @@ use crate::ast::{Expression, ExpressionKind, Names, Statement, StatementKind};
 use crate::errors::{Span, ZeruError};
 use crate::items::{DefId, ModuleId};
 use crate::tir::{
-    self, Block, Builtin, Expr, ExprKind, LocalId, Place, Stmt, StmtKind, Unpack, Walk,
+    self, BinOp, Block, Builtin, Expr, ExprKind, FnId, LocalId, Place, Stmt, StmtKind, UnOp,
+    Unpack, Walk,
 };
 use crate::token::Token;
 use crate::ty::{Ty, TyKind, Types};
@@ -1336,24 +1337,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
         self.leave();
         if index.is_none()
             && let [walk] = &walks[..]
-            && let Some((keep, seq, body)) = self.fuse_filter(iterable, walk, &body)
-        {
-            let walks = vec![Walk {
-                seq,
-                ..walk.clone()
-            }];
-            let fused = StmtKind::ForEach {
-                index,
-                walks,
-                body,
-                within: iterable.span,
-            };
-            let stmts = vec![keep, Stmt { kind: fused, span }];
-            return StmtKind::Block(Block { stmts });
-        }
-        if index.is_none()
-            && let [walk] = &walks[..]
-            && let Some(stmts) = self.fuse_picks(iterable, walk, &body)
+            && let Some(stmts) = self
+                .fuse_for(iterable, walk, &body)
+                .or_else(|| self.fuse_picks(iterable, walk, &body))
         {
             return StmtKind::Block(Block { stmts });
         }
@@ -1365,73 +1351,280 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
-    /// `for x in v.filter(keep) { body }` walked as `for x in v`, `body`
-    /// running only where `keep(x)`, with no Vec made: when the elements own
-    /// no memory, `keep` only reads, and `body` writes nothing `keep` reads
-    /// nor `v`, so the order of their steps changes nothing. The statement
-    /// keeping the closure, the sequence, and the body.
-    fn fuse_filter(
-        &mut self,
-        iterable: &Expression,
-        walk: &Walk,
-        body: &Block,
-    ) -> Option<(Stmt, Place, Block)> {
-        let (name, list, keep, elem) = fused_call(&self.cx.types, iterable, walk)?;
-        let ExprKind::Struct(fields) = &keep.kind else {
+    /// `for x in chain { body }`, `chain` some `map` and `filter` calls on
+    /// a list, walked as that list with no Vec made, when `x` owns no
+    /// memory and `body` changes nothing the chain reads, by name or
+    /// through a reference.
+    fn fuse_for(&mut self, iterable: &Expression, walk: &Walk, body: &Block) -> Option<Vec<Stmt>> {
+        let Place::Temp(vec) = &walk.seq else {
             return None;
         };
-        let (fid, named) = self
-            .cx
-            .types
-            .closure_sig(keep.ty)
-            .map(|_| self.cx.closure_body(keep.ty))?;
-        if name != "filter" || named || self.cx.owns_heap(elem) {
+        if !matches!(iterable.kind, ExpressionKind::Call { .. }) {
             return None;
         }
-        let mut read = Vec::new();
+        let (list, steps, mut read) = self.chain(vec)?;
+        let maps = steps.iter().any(|step| step.map);
+        let borrowed = (0..self.locals.len()).filter(|&at| self.borrowed[at]);
+        read.extend(borrowed.map(|at| LocalId(at as u32)));
+        let item = self.local_ty(walk.var);
+        if maps && walk.unpack.is_some()
+            || self.cx.owns_heap(item)
+            || block_effects(self.cx, &mut body.clone(), &read)
+        {
+            return None;
+        }
+        let walked = (!maps).then_some(walk);
+        Some(self.fused_loop(list, steps, walked, |this, item| {
+            let mut stmts = Vec::new();
+            if item != walk.var {
+                let value = this.read_local(item, iterable.span);
+                stmts.push(Stmt {
+                    kind: StmtKind::Let(walk.var, value),
+                    span: iterable.span,
+                });
+            }
+            stmts.extend(body.stmts.iter().cloned());
+            stmts
+        }))
+    }
+
+    /// `chain.sum()`, `product()`, `min()`, `max()`, `len()`, `any(f)` or
+    /// `all(f)`, `chain` some `map` and `filter` calls on a list, as one loop
+    /// over that list with no Vec made.
+    pub(super) fn fuse_consumer(&mut self, call: &Expr) -> Option<Expr> {
+        let (name, args) = match &call.kind {
+            ExprKind::Builtin(Builtin::Len, args) => ("len", args),
+            ExprKind::Call(id, args) => {
+                let name = ["sum", "product", "min", "max", "any", "all"]
+                    .into_iter()
+                    .find(|name| self.calls(*id, name))?;
+                (name, args)
+            }
+            _ => return None,
+        };
+        let (ty, span) = (self.resolve(call.ty), call.span);
+        let number = match self.cx.types.kind(ty) {
+            TyKind::Optional(elem) => *elem,
+            _ => ty,
+        };
+        let float = self.cx.types.is_float(number);
+        let init = match name {
+            "any" | "all" => ExprKind::Bool(name == "all"),
+            _ if !self.cx.types.is_number(number) => return None,
+            "min" | "max" => ExprKind::None,
+            "product" if float => ExprKind::Float(1.0),
+            "product" => ExprKind::Int(1),
+            _ if float => ExprKind::Float(0.0),
+            _ => ExprKind::Int(0),
+        };
+        let [receiver, test @ ..] = &args[..] else {
+            return None;
+        };
+        let (list, mut steps, _) = self.chain(temp_vec(receiver)?)?;
+        if let [test] = test {
+            steps.push(self.step(test, true, &mut Vec::new())?);
+        }
+        let init = self.mk(init, ty, span);
+        let total = self.declare("", ty, true, false, span);
+        let stmt = |kind| Stmt { kind, span };
+        let mut stmts = vec![stmt(StmtKind::Let(total, init))];
+        stmts.extend(self.fused_loop(list, steps, None, |this, item| {
+            vec![stmt(this.consume_item(name, total, item, span))]
+        }));
+        stmts.push(stmt(StmtKind::Expr(self.read_local(total, span))));
+        Some(self.mk(ExprKind::Block(Block { stmts }), ty, span))
+    }
+
+    /// What consumer `name` does with each `item`, keeping its result in
+    /// `total`.
+    fn consume_item(&mut self, name: &str, total: LocalId, item: LocalId, span: Span) -> StmtKind {
+        let (ty, value) = (self.local_ty(total), self.read_local(item, span));
+        let place = Place::Local(total);
+        let (cond, set, leave) = match name {
+            "sum" | "product" | "len" => {
+                let (op, value) = match name {
+                    "sum" => (BinOp::Add, value),
+                    "product" => (BinOp::Mul, value),
+                    _ => (BinOp::Add, self.mk(ExprKind::Int(1), ty, span)),
+                };
+                let value = Box::new(value);
+                let add = ExprKind::CompoundAssign { place, op, value };
+                return StmtKind::Expr(self.mk(add, Types::VOID, span));
+            }
+            "any" | "all" => {
+                let want = self.mk(ExprKind::Bool(name == "any"), ty, span);
+                let cond = ExprKind::Binary(BinOp::Eq, Box::new(value), Box::new(want.clone()));
+                (cond, want, true)
+            }
+            _ => {
+                let best = self.read_local(total, span);
+                let none = ExprKind::Builtin(Builtin::IsNone, vec![best.clone()]);
+                let best = ExprKind::Builtin(Builtin::Unwrap, vec![best]);
+                let best = self.mk(best, value.ty, span);
+                let op = if name == "min" { BinOp::Lt } else { BinOp::Gt };
+                let better = ExprKind::Binary(op, Box::new(value.clone()), Box::new(best));
+                let [none, better] =
+                    [none, better].map(|kind| Box::new(self.mk(kind, Types::BOOL, span)));
+                let some = self.mk(ExprKind::Some(Box::new(value)), ty, span);
+                (ExprKind::Or(none, better), some, false)
+            }
+        };
+        let set = ExprKind::Assign {
+            place,
+            value: Box::new(set),
+            drop_old: false,
+        };
+        let mut then = vec![StmtKind::Expr(self.mk(set, Types::VOID, span))];
+        if leave {
+            then.push(StmtKind::Break);
+        }
+        let stmts = then.into_iter().map(|kind| Stmt { kind, span }).collect();
+        let cond = self.mk(cond, Types::BOOL, span);
+        StmtKind::If {
+            cond,
+            then: Block { stmts },
+            otherwise: None,
+        }
+    }
+
+    fn read_local(&mut self, local: LocalId, span: Span) -> Expr {
+        let ty = self.local_ty(local);
+        self.mk(ExprKind::Read(Place::Local(local)), ty, span)
+    }
+
+    /// The list a chain of `map` and `filter` calls making `vec` starts
+    /// from, its steps, and the locals they read, when the steps can run one
+    /// element at a time: making the list does nothing else, and each
+    /// closure only reads.
+    fn chain(&mut self, vec: &Expr) -> Option<(Expr, Vec<Step>, Vec<LocalId>)> {
+        let ExprKind::Call(id, args) = &vec.kind else {
+            return None;
+        };
+        let map = self.calls(*id, "map");
+        let [list, closure] = &args[..] else {
+            return None;
+        };
+        if !map && !self.calls(*id, "filter") {
+            return None;
+        }
+        let (list, mut steps, mut read) = match temp_vec(list).and_then(|inner| self.chain(inner)) {
+            Some(found) => found,
+            None => {
+                let mut walked = list.clone();
+                let read = reads(&mut walked);
+                let open = self.resolve(list.ty);
+                if read.is_empty()
+                    || self.cx.types.contains_var(open)
+                    || effects(self.cx, &mut walked, &[])
+                {
+                    return None;
+                }
+                (list.clone(), Vec::new(), read)
+            }
+        };
+        steps.push(self.step(closure, map, &mut read)?);
+        Some((list, steps, read))
+    }
+
+    /// The step `closure` makes, mapping or filtering, when it only reads
+    /// and maps to a value that owns no memory; the locals it captures go
+    /// to `read`.
+    fn step(&mut self, closure: &Expr, map: bool, read: &mut Vec<LocalId>) -> Option<Step> {
+        let ExprKind::Struct(fields) = &closure.kind else {
+            return None;
+        };
+        let (_, ret) = self.cx.types.closure_sig(closure.ty)?;
+        let (body, named) = self.cx.closure_body(closure.ty);
+        if named || self.cx.types.contains_var(ret) || map && self.cx.owns_heap(ret) {
+            return None;
+        }
         for (_, field) in fields {
             let ExprKind::AddressOf(place) = &field.kind else {
                 return None;
             };
-            if matches!(self.cx.types.kind(field.ty), TyKind::RefMut(_)) {
-                return None;
-            }
             read.push(place.root()?);
         }
-        let mut walked = list.clone();
-        let roots = reads(&mut walked);
-        if roots.is_empty() {
-            return None;
-        }
-        read.extend(roots);
-        let mut closure = self.cx.functions[fid.0 as usize].as_ref()?.body.clone();
-        let mut body = body.clone();
-        if effects(self.cx, &mut walked, &[])
-            || block_effects(self.cx, &mut closure, &[])
-            || block_effects(self.cx, &mut body, &read)
-        {
-            return None;
-        }
-        let span = iterable.span;
-        let local = self.declare("", keep.ty, false, false, span);
-        let stmt = Stmt {
-            kind: StmtKind::Let(local, keep.clone()),
-            span,
+        let mut stmts = self.cx.functions[body.0 as usize].as_ref()?.body.clone();
+        let step = Step {
+            map,
+            closure: closure.clone(),
+            body,
+            ret,
         };
-        let env = self.address(Place::Local(local), keep.ty, false, span);
-        let item = self.mk(ExprKind::Read(Place::Local(walk.var)), elem, span);
-        let cond = self.mk(ExprKind::Call(fid, vec![env, item]), Types::BOOL, span);
-        let fused = Block {
-            stmts: vec![Stmt {
-                kind: StmtKind::If {
+        (!block_effects(self.cx, &mut stmts, &[])).then_some(step)
+    }
+
+    /// Whether `id` is the prelude's `__zeru_vec_<name>`.
+    fn calls(&self, id: FnId, name: &str) -> bool {
+        let Some(def) = self.cx.queued.get(id.0 as usize).and_then(|f| f.def) else {
+            return false;
+        };
+        let item = self.cx.items.item(def);
+        item.module == ModuleId::PRELUDE && item.name.strip_prefix("__zeru_vec_") == Some(name)
+    }
+
+    /// The loop walking `list`, as `walk` names each element or as a local
+    /// of its own, that runs `steps` on each one and `then` on the item they
+    /// give, after the statements keeping their closures.
+    fn fused_loop(
+        &mut self,
+        list: Expr,
+        steps: Vec<Step>,
+        walk: Option<&Walk>,
+        then: impl FnOnce(&mut Self, LocalId) -> Vec<Stmt>,
+    ) -> Vec<Stmt> {
+        let span = list.span;
+        let stmt = |kind| Stmt { kind, span };
+        let (var, unpack) = match walk {
+            Some(walk) => (walk.var, walk.unpack.clone()),
+            None => {
+                let elem = self.cx.types.elem(list.ty).expect("a chain walks a list");
+                let view = self.cx.owns_heap(elem);
+                (self.declare("", elem, false, view, span), None)
+            }
+        };
+        let (mut stmts, mut body, mut item) = (Vec::new(), Vec::new(), var);
+        for step in steps {
+            let env = self.declare("", step.closure.ty, false, false, span);
+            let address = self.address(Place::Local(env), step.closure.ty, false, span);
+            stmts.push(stmt(StmtKind::Let(env, step.closure)));
+            let ty = self.local_ty(item);
+            let arg = match self.cx.owns_heap(ty) {
+                true => self.address(Place::Local(item), ty, false, span),
+                false => self.read_local(item, span),
+            };
+            let args = vec![address, arg];
+            let call = self.mk(ExprKind::Call(step.body, args), step.ret, span);
+            if step.map {
+                item = self.declare("", step.ret, false, false, span);
+                body.push(stmt(StmtKind::Let(item, call)));
+            } else {
+                let skip = ExprKind::Unary(UnOp::Not, Box::new(call));
+                let cond = self.mk(skip, Types::BOOL, span);
+                let then = Block {
+                    stmts: vec![stmt(StmtKind::Continue)],
+                };
+                body.push(stmt(StmtKind::If {
                     cond,
-                    then: body,
+                    then,
                     otherwise: None,
-                },
-                span,
-            }],
-        };
-        Some((stmt, Place::Temp(Box::new(list.clone())), fused))
+                }));
+            }
+        }
+        body.extend(then(self, item));
+        let walks = vec![Walk {
+            seq: Place::Temp(Box::new(list)),
+            var,
+            unpack,
+        }];
+        let body = Block { stmts: body };
+        stmts.push(stmt(StmtKind::ForEach {
+            index: None,
+            walks,
+            body,
+            within: span,
+        }));
+        stmts
     }
 
     /// `for c in v.combinations(k) { body }`, or `combinations_with_replacement`
@@ -1829,6 +2022,27 @@ enum Walked {
     List,
     Map,
     Set,
+}
+
+/// One `map` or `filter` of a chain a loop runs element by element: the
+/// closure, the function it runs and what that returns.
+struct Step {
+    map: bool,
+    closure: Expr,
+    body: FnId,
+    ret: Ty,
+}
+
+/// The Vec a temporary `&v` or `&v[0..]` refers to.
+fn temp_vec(expr: &Expr) -> Option<&Expr> {
+    let expr = match &expr.kind {
+        ExprKind::Builtin(Builtin::Slice, args) => &args[0],
+        _ => expr,
+    };
+    match &expr.kind {
+        ExprKind::AddressOf(Place::Temp(vec)) => Some(vec),
+        _ => None,
+    }
 }
 
 /// The locals `expr` reads, at any depth, as `v` in `&v[1..]`.
