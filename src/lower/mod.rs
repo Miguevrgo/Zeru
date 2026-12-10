@@ -127,6 +127,13 @@ pub fn lower<'ctx>(
         let declared = used.then(|| lower.declare(body));
         lower.functions.push(declared);
     }
+    // Flushing makes a syscall: inlined into `write_bytes`, it would keep
+    // that small hot function from inlining where text is printed.
+    let noinline = Attribute::get_named_enum_kind_id("noinline");
+    lower.func(program.runtime.flush).add_attribute(
+        AttributeLoc::Function,
+        lower.context.create_enum_attribute(noinline, 0),
+    );
     let uses_heap =
         reached[program.runtime.alloc.0 as usize] || reached[program.runtime.realloc.0 as usize];
     lower.init_globals(uses_heap);
