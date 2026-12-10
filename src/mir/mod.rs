@@ -303,6 +303,13 @@ impl Rvalue {
 }
 
 impl Body {
+    /// Whether this body, of function `me`, calls itself.
+    pub fn calls(&self, me: FnId) -> bool {
+        self.blocks.iter().any(|block| {
+            matches!(block.terminator.kind, TerminatorKind::Call { function, .. } if function == me)
+        })
+    }
+
     /// Whether every path from the start calls function `me`, this body's
     /// own, before it can return: a recursion that never ends.
     fn recurses_forever(&self, me: FnId) -> bool {

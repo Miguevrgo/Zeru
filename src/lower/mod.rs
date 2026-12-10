@@ -66,6 +66,12 @@ struct Lower<'a, 'ctx> {
     payload_types: HashMap<Vec<Ty>, StructType<'ctx>>,
     bytes_cache: HashMap<Vec<u8>, PointerValue<'ctx>>,
     functions: Vec<Option<FunctionValue<'ctx>>>,
+    /// A second copy of each function that calls itself: each copy calls
+    /// the other, so LLVM, which never inlines a function into itself,
+    /// inlines one level of the recursion.
+    twins: Vec<Option<FunctionValue<'ctx>>>,
+    /// While a copy is lowered, the function its calls to itself go to.
+    twin_calls: Option<(FnId, FunctionValue<'ctx>)>,
     glue: HashMap<(&'static str, Ty), FunctionValue<'ctx>>,
     streams: Option<[PointerValue<'ctx>; 2]>,
     heap: Option<PointerValue<'ctx>>,
@@ -108,6 +114,8 @@ pub fn lower<'ctx>(
         payload_types: HashMap::new(),
         bytes_cache: HashMap::new(),
         functions: Vec::new(),
+        twins: Vec::new(),
+        twin_calls: None,
         glue: HashMap::new(),
         streams: None,
         heap: None,
@@ -123,9 +131,11 @@ pub fn lower<'ctx>(
     };
     lower.init_debug();
     let reached = reached(program, bodies);
-    for (body, &used) in bodies.iter().zip(&reached) {
-        let declared = used.then(|| lower.declare(body));
+    for (at, (body, &used)) in bodies.iter().zip(&reached).enumerate() {
+        let declared = used.then(|| lower.declare(body, ""));
         lower.functions.push(declared);
+        let twin = (used && body.calls(FnId(at as u32))).then(|| lower.declare(body, ".twin"));
+        lower.twins.push(twin);
     }
     // Flushing makes a syscall: inlined into `write_bytes`, it would keep
     // that small hot function from inlining where text is printed.
@@ -490,11 +500,11 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
 
     /// A function named as one of start.s takes another symbol, since the
     /// runtime's are global.
-    fn declare(&mut self, body: &Body) -> FunctionValue<'ctx> {
+    fn declare(&mut self, body: &Body, suffix: &str) -> FunctionValue<'ctx> {
         let fn_type = self.signature(body);
         let symbol = match runtime::runtime_symbol(&body.symbol) {
-            true => format!("{}.zeru", body.symbol),
-            false => body.symbol.clone(),
+            true => format!("{}.zeru{suffix}", body.symbol),
+            false => format!("{}{suffix}", body.symbol),
         };
         let function = self
             .module
@@ -521,8 +531,22 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         if self.runtime_fn(id) {
             return;
         }
+        let (value, twin) = (self.func(id), self.twins[id.0 as usize]);
+        self.define_into(id, value, twin);
+        if let Some(twin) = twin {
+            self.define_into(id, twin, Some(value));
+        }
+        self.twin_calls = None;
+    }
+
+    fn define_into(
+        &mut self,
+        id: FnId,
+        value: FunctionValue<'ctx>,
+        other: Option<FunctionValue<'ctx>>,
+    ) {
         let body = &self.bodies[id.0 as usize];
-        let value = self.func(id);
+        self.twin_calls = other.map(|other| (id, other));
         self.current = Some(value);
         self.body = Some(body);
         let entry = self.context.append_basic_block(value, "entry");
@@ -757,7 +781,10 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
     /// aggregate argument passed as a pointer to a copy, or to the local
     /// itself when it is moved.
     fn call(&mut self, function: FnId, args: &'a [Operand], dest: Option<&'a Place>) {
-        let callee = self.func(function);
+        let callee = match self.twin_calls {
+            Some((me, other)) if me == function => other,
+            _ => self.func(function),
+        };
         let ret = self.bodies[function.0 as usize].locals[0].ty;
         let mut lowered: Vec<BasicMetadataValueEnum> = Vec::new();
         let sret = self
