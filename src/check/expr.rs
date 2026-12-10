@@ -1303,7 +1303,8 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         for (part, what) in [(&value, "shift"), (&amount, "shift by")] {
-            let check_ty = self.literal_default(part.ty).unwrap_or(part.ty);
+            let check_ty = self.resolve(part.ty);
+            let check_ty = self.literal_default(check_ty).unwrap_or(check_ty);
             if self.cx.types.as_int(check_ty).is_none() {
                 let shown = self.ty(check_ty);
                 self.error(format!("Cannot {what} {shown}, only an integer"), part.span);
@@ -1475,7 +1476,8 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
-        let op_ty = self.literal_default(l_ty).unwrap_or(l_ty);
+        let op_ty = self.resolve(l_ty);
+        let op_ty = self.literal_default(op_ty).unwrap_or(op_ty);
         if !self.cx.operator_applies(operator, op_ty) {
             let shown = self.ty(op_ty);
             let sources = self.cx.sources;

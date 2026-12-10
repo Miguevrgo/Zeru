@@ -56,8 +56,12 @@ fn main() {
     v.push(k);
     const ov = 7;
     const opt: i64? = ov;
+    const bit: u8 = 1;
+    var bits = 0;
+    bits = bits * 2 + bit as i32;
+    bits = (bits * 2 + bit as i32) << 1;
     println(
-        "{} {} {} {} {} {} {} {} {} {} {} {}",
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
         a,
         b,
         total,
@@ -69,6 +73,7 @@ fn main() {
         s,
         v,
         opt.unwrap(),
-        ret_res().unwrap()
+        ret_res().unwrap(),
+        bits
     );
 }
