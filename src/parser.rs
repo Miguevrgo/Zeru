@@ -2216,5 +2216,9 @@ fn starts_operand(token: &Token) -> bool {
             | Token::LParen
             | Token::Bang
             | Token::Minus
+            | Token::If
+            | Token::Match
+            | Token::Fn
+            | Token::Asm
     )
 }
