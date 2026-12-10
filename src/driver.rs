@@ -267,13 +267,20 @@ pub fn compile(
     options.set_loop_slp_vectorization(mode != SafetyMode::Debug);
     module.run_passes(mode.passes(), &machine, options)?;
     std::fs::create_dir_all(build_dir)?;
+    let cleanup = || {
+        let _ = std::fs::remove_file(&object_path);
+        let _ = std::fs::remove_dir(build_dir);
+    };
     if keep_ir {
         module.print_to_file(&ir_path)?;
     }
-    machine.write_to_file(&module, FileType::Object, &object_path)?;
+    if let Err(err) = machine.write_to_file(&module, FileType::Object, &object_path) {
+        cleanup();
+        return Err(err.into());
+    }
     rejected.dedup();
     if !rejected.is_empty() {
-        let _ = std::fs::remove_file(object_path);
+        cleanup();
         return Err(CompileError::Rejected(rejected.join("\n")));
     }
     let link = Command::new("cc")
@@ -282,10 +289,17 @@ pub fn compile(
         .arg(&exe_path)
         .args(["-nostdlib", "-static", "-no-pie"])
         .status();
-    let _ = std::fs::remove_file(object_path);
-    let link = link?;
-    if !link.success() {
-        return Err(CompileError::Link(link));
+    let _ = std::fs::remove_file(&object_path);
+    match link {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            cleanup();
+            return Err(CompileError::Link(status));
+        }
+        Err(err) => {
+            cleanup();
+            return Err(err.into());
+        }
     }
 
     let end = start.elapsed().as_secs_f64();

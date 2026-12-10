@@ -252,10 +252,10 @@ pub enum Key {
     Delete,
 }
 
-fn now_ms() i64 {
+fn now_ns() i64 {
     var time: Array<i64, 2> = [0; 2];
     const _ = syscall2(SYS_CLOCK_GETTIME, CLOCK_MONOTONIC, (&time[0]) as i64);
-    return time[0] * 1000 + time[1] / 1000000;
+    return time[0] * 1000000000 + time[1];
 }
 
 // The next byte typed within `ms` milliseconds, or forever when `ms` is
@@ -264,16 +264,17 @@ fn byte(ms: i64) u8? {
     var wanted = PollFd { fd: 0, events: POLLIN, revents: 0 };
     var deadline: i64 = 0;
     if ms > 0 {
-        deadline = now_ms() + ms;
+        deadline = now_ns() + ms * 1000000;
     }
     var ready: i64 = 0;
     while true {
         var wait = ms;
         if ms > 0 {
-            wait = deadline - now_ms();
-            if wait <= 0 {
+            const left = deadline - now_ns();
+            if left <= 0 {
                 return None;
             }
+            wait = (left + 999999) / 1000000;
         }
         ready = syscall3(SYS_POLL, &var wanted as i64, 1, wait);
         if ready != -4 {
@@ -322,15 +323,16 @@ pub fn key(ms: u64) Key? {
         if ms < 2147483647 {
             span = ms as i64;
         }
-        deadline = now_ms() + span;
+        deadline = now_ns() + span * 1000000;
     }
     while true {
         var wait: i64 = -1;
         if ms > 0 {
-            wait = deadline - now_ms();
-            if wait <= 0 {
+            const left = deadline - now_ns();
+            if left <= 0 {
                 return None;
             }
+            wait = (left + 999999) / 1000000;
         }
         const first = byte(wait)?;
         if first == 27 {

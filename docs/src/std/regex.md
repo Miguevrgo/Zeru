@@ -18,7 +18,8 @@ fn main() {
 ```
 
 `compile` returns the error 22 (`EINVAL`) when the pattern is not valid,
-for example `(` left open or `*` with nothing before it.
+for example `(` left open, `*` with nothing before it, or stacked repeats such
+as `a**`, `a+*` and `a{2}{3}`.
 
 ## Patterns
 
@@ -32,6 +33,7 @@ for example `(` left open or `*` with nothing before it.
 | `\n`, `\t`, `\r` | a line break, a tab, a carriage return |
 | `x*`, `x+`, `x?` | `x` any number of times, once or more, at most once |
 | `x{n}`, `x{n,}`, `x{n,m}` | `x` exactly n times, at least n, from n to m |
+| `x*?`, `x+?`, `x??`, `x{n,m}?` | the same repeats, taking as little as they can |
 | `x|y` | `x`, or else `y` |
 | `(x)` | `x`, as a group `captures` gives back |
 | `^`, `$` | the start, the end of the text |

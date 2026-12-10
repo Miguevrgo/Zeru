@@ -1317,11 +1317,7 @@ impl<'a> Checker<'a> {
         let opt_method = |this: &mut Self, need: bool, owner: DefId, name: &str| {
             need.then(|| method(this, owner, name)).flatten()
         };
-        let write_bytes = opt_method(self, self.prints.bytes, stream, "write_bytes");
         let write_all = self.prelude_fn("__zeru_write_all");
-        let write_int = opt_method(self, self.prints.int, stream, "write_int");
-        let write_uint = opt_method(self, self.prints.uint, stream, "write_uint");
-        let write_float = opt_method(self, self.prints.float, stream, "write_float");
         let flush = method(self, stream, "flush")?;
         let alloc = method(self, heap, "alloc")?;
         let realloc = method(self, heap, "realloc")?;
@@ -1330,6 +1326,11 @@ impl<'a> Checker<'a> {
         let str_hash = self.prelude_fn("__zeru_str_hash");
         let string_hash = self.prelude_fn("__zeru_string_hash");
         let test_index = has_tests.then(|| self.prelude_fn("__zeru_test_index"));
+        self.drain();
+        let write_bytes = opt_method(self, self.prints.bytes, stream, "write_bytes");
+        let write_int = opt_method(self, self.prints.int, stream, "write_int");
+        let write_uint = opt_method(self, self.prints.uint, stream, "write_uint");
+        let write_float = opt_method(self, self.prints.float, stream, "write_float");
         self.drain();
         let runtime = tir::Runtime {
             out_stream: stream_ty,

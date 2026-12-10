@@ -201,7 +201,11 @@ impl<'ctx> Lower<'_, 'ctx> {
     ) -> BasicValueEnum<'ctx> {
         let shape = self.struct_type(ty);
         let field = self.field_ptr(base, ty, at);
-        let field_type = shape.get_field_type_at_index(at).unwrap();
+        let field_type = match (at, self.types().kind(ty)) {
+            (2, TyKind::Result(_)) => self.context.i32_type().into(),
+            (1, TyKind::Result(ok)) => self.llvm_ty(*ok),
+            _ => shape.get_field_type_at_index(at).unwrap(),
+        };
         self.builder.build_load(field_type, field, "field").unwrap()
     }
 
