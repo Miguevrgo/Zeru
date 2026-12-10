@@ -46,7 +46,10 @@ impl FnCx<'_, '_> {
         let mut params = Vec::new();
         for (at, param) in closure.params.iter().enumerate() {
             let wanted = expected.as_ref().map(|(wanted, _)| wanted[at]);
-            let wanted = wanted.map(|ty| self.resolve(ty));
+            let wanted = wanted.map(|ty| {
+                self.default_literals_in(ty);
+                self.resolve(ty)
+            });
             let ty = match (&param.ty, wanted) {
                 (Some(spec), _) => self.resolve_type(spec, span),
                 (None, Some(ty)) if self.cx.types.is_concrete(ty) => ty,
@@ -92,7 +95,7 @@ impl FnCx<'_, '_> {
         collect_body_idents(&closure.body, &mut mentioned);
         for outer in self.visible() {
             if mentioned.contains(outer.name.as_str()) {
-                self.counter(outer.ty, None);
+                self.default_literals_in(outer.ty);
             }
         }
         let outer = self.visible();

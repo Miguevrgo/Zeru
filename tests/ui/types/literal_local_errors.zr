@@ -1,0 +1,9 @@
+fn main() {
+    var n = 0;
+    n += 1.5;
+    var neg = -1;
+    const u: u64 = neg;
+    var f = 0.0;
+    const i: i32 = f;
+    println("{} {} {}", n, u, i);
+}

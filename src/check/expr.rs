@@ -998,8 +998,9 @@ impl FnCx<'_, '_> {
         };
         let target_ty = self.resolve(target_ty);
         self.consume(&mut value);
+        let check_ty = self.literal_default(target_ty).unwrap_or(target_ty);
         if matches!(compound, Some(Token::Slash | Token::Mod))
-            && self.cx.types.as_int(target_ty).is_some()
+            && self.cx.types.as_int(check_ty).is_some()
             && self.cx.eval(&value) == Some(0)
         {
             self.warn("This divides by zero, so it always panics", span);

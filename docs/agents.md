@@ -44,9 +44,9 @@ generated code come before fewer lines.
 ## Refused, do not propose again
 
 Nested block comments, import aliases, `+` for text, messages inside `T!`,
-`unwrap_or`, labeled `break`, nested payload patterns, typing a literal from
-its later use, a second way to do something that already has one, layouts
-that make one type special, silencing warnings other than a `_` name.
+`unwrap_or`, labeled `break`, nested payload patterns, a second way to do
+something that already has one, layouts that make one type special, silencing
+warnings other than a `_` name.
 
 ## Working here
 

@@ -79,9 +79,10 @@ const f = 2.5e-3; // exponent
 println("{} {} {} {} {} {}", a, b, c, d, e, f); // 7 2.5 255 1000000 275 0.0025
 ```
 
-What is around it can be the other side of an operator or the other branch
-of an `if` or `match`: with `v` a `u8`, `v + 1` and `if v > 1 { 5 } else { v }`
-are both `u8`.
+What is around it can be the other side of an operator, the other branch
+of an `if` or `match`, or the first typed use of a variable initialized to a
+number literal: with `v` a `u8`, `v + 1` and `if v > 1 { 5 } else { v }`
+are both `u8`, and `var total = 0; total += v;` makes `total` a `u8`.
 
 Each number type knows its smallest and largest value, handy to start a
 search for the lowest or highest:

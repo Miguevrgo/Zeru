@@ -7,7 +7,8 @@
 use crate::ast::{Expression, ExpressionKind};
 use crate::errors::Span;
 use crate::items::{DefId, ItemKind};
-use crate::tir::{Block, Expr, ExprKind, FnId};
+use crate::tir::{BinOp, Block, Expr, ExprKind, FnId, Place};
+use crate::token::Token;
 use crate::ty::{Ty, TyKind, Types};
 
 use super::body::FnCx;
@@ -52,18 +53,26 @@ impl FnCx<'_, '_> {
     /// The type of `i` in `for i in a..b` with both bounds written as numbers:
     /// a local variable the first use that says it decides, else `i32`.
     pub(super) fn counter_var(&mut self, span: Span) -> Ty {
-        let ty = self.new_var("T", "range", span);
+        self.literal_local(Types::I32, span)
+    }
+
+    fn literal_local(&mut self, default: Ty, span: Span) -> Ty {
+        let ty = self.new_var("T", "number", span);
         let var = self.vars.last_mut().expect("just made");
         var.local = true;
-        var.literal = Some(Types::I32);
+        var.literal = Some(default);
         ty
     }
 
-    /// For `var x = T.new()` with no type written: `T` with a local variable
-    /// for each of its type arguments, so the uses of `x` that follow decide
-    /// them. `Vec` through `new` or `with_capacity`, and a generic struct
-    /// through any function of it that takes no `self` and makes one.
+    /// For `var x = 0` or `var x = T.new()` with no type written: a local
+    /// variable the uses of `x` that follow decide. Numbers take their first
+    /// constraining numeric type, else `i32` / `f64`. `Vec` through `new` or
+    /// `with_capacity`, and a generic struct through any function of it that
+    /// takes no `self` and makes one.
     pub(super) fn open_type(&mut self, value: &Expression) -> Option<Ty> {
+        if let Some(default) = literal_default_of(value) {
+            return Some(self.literal_local(default, value.span));
+        }
         let ExpressionKind::Call {
             function,
             type_args,
@@ -327,7 +336,8 @@ impl FnCx<'_, '_> {
     /// Put what each variable stands for into `expr`, and make the instance
     /// of each call that waited on one; false if one breaks its bounds.
     fn write_back(&mut self, expr: &mut Expr) -> bool {
-        if self.cx.types.contains_var(expr.ty) {
+        let was_var = self.cx.types.contains_var(expr.ty);
+        if was_var {
             let defaulted = match *self.cx.types.kind(expr.ty) {
                 TyKind::Infer(v) => self.vars[v as usize].defaulted,
                 _ => false,
@@ -349,8 +359,7 @@ impl FnCx<'_, '_> {
                     expr.ty = ty;
                 }
                 ExprKind::Int(_) | ExprKind::Float(_) => {
-                    let (written, shown) =
-                        (self.cx.sources.text(expr.span), self.cx.types.show(ty));
+                    let (written, shown) = (self.cx.sources.text(expr.span), self.ty(ty));
                     self.error(format!("Literal {written} is not {shown}"), expr.span);
                     expr.ty = Types::ERROR;
                     return false;
@@ -374,6 +383,19 @@ impl FnCx<'_, '_> {
             block.for_each_expr(&mut |child| resolved &= self.write_back(child));
         }
         expr.for_each_child(&mut |child| resolved &= self.write_back(child));
+        if was_var && !self.cx.types.contains_var(expr.ty) {
+            self.check_constant(expr);
+        }
+        if let ExprKind::CompoundAssign {
+            op: BinOp::Shl | BinOp::Shr,
+            place: Place::Local(local),
+            value,
+        } = &expr.kind
+            && self.cx.types.contains_var(self.locals[local.0 as usize].ty)
+        {
+            let ty = self.resolve(self.locals[local.0 as usize].ty);
+            self.check_shift(ty, value, expr.span);
+        }
         resolved
     }
 
@@ -442,35 +464,45 @@ impl FnCx<'_, '_> {
         expr
     }
 
-    /// Whether `ty` still holds a local variable, which is then reported at
-    /// `span` and taken as an error from there on.
-    pub(super) fn open(&mut self, ty: Ty, span: Span) -> bool {
+    /// Default any undecided local literal variables nested inside `ty`.
+    pub(super) fn default_literals_in(&mut self, ty: Ty) {
         loop {
             let ty = self.resolve(ty);
             let Some(var) = (0..self.vars.len() as u32).find(|&var| {
-                self.vars[var as usize].local
+                let v = &self.vars[var as usize];
+                v.local
+                    && v.literal.is_some()
                     && self.cx.types.has(ty, &|kind| *kind == TyKind::Infer(var))
             }) else {
-                return false;
+                return;
             };
-            if let Some(default) = self.vars[var as usize].literal {
-                self.vars[var as usize].defaulted = true;
-                if !self.bind(var, default) {
-                    return true;
-                }
-                continue;
+            let default = self.vars[var as usize].literal.unwrap();
+            self.vars[var as usize].defaulted = true;
+            if !self.bind(var, default) {
+                return;
             }
-            let call = self.vars[var as usize].call.clone();
-            self.bind(var, Types::ERROR);
-            self.error(
-                format!(
-                    "Cannot tell what this is yet: nothing before it says what the {call} holds"
-                ),
-                span,
-            )
-            .help(name_it(&call, "add to it before this"));
-            return true;
         }
+    }
+
+    /// Whether `ty` still holds a local variable, which is then reported at
+    /// `span` and taken as an error from there on.
+    pub(super) fn open(&mut self, ty: Ty, span: Span) -> bool {
+        self.default_literals_in(ty);
+        let ty = self.resolve(ty);
+        let Some(var) = (0..self.vars.len() as u32).find(|&var| {
+            self.vars[var as usize].local
+                && self.cx.types.has(ty, &|kind| *kind == TyKind::Infer(var))
+        }) else {
+            return false;
+        };
+        let call = self.vars[var as usize].call.clone();
+        self.bind(var, Types::ERROR);
+        self.error(
+            format!("Cannot tell what this is yet: nothing before it says what the {call} holds"),
+            span,
+        )
+        .help(name_it(&call, "add to it before this"));
+        true
     }
 
     /// At the end of a body, the types its `var x = T.new()` variables were
@@ -525,6 +557,22 @@ fn accepts_literal(types: &Types, default: Ty, ty: Ty) -> bool {
     match default {
         Types::F64 => types.is_float(ty),
         _ => types.as_int(ty).is_some(),
+    }
+}
+
+fn literal_default_of(value: &Expression) -> Option<Ty> {
+    match &value.kind {
+        ExpressionKind::Int(_) => Some(Types::I32),
+        ExpressionKind::Float(_) => Some(Types::F64),
+        ExpressionKind::Prefix {
+            operator: Token::Minus,
+            right,
+        } => match right.kind {
+            ExpressionKind::Int(_) => Some(Types::I32),
+            ExpressionKind::Float(_) => Some(Types::F64),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

@@ -5,7 +5,7 @@ use crate::ast::{Expression, ExpressionKind, StatementKind};
 use crate::errors::{Span, with_article};
 use crate::items::DefId;
 use crate::tir::{BinOp, Expr, ExprKind, UnOp};
-use crate::ty::{IntTy, Types};
+use crate::ty::{IntTy, Ty, Types};
 
 use super::body::FnCx;
 use super::{Checker, ConstState};
@@ -161,6 +161,20 @@ pub(super) fn arith(op: BinOp, l: i128, r: i128, int: Option<IntTy>) -> Option<i
 }
 
 impl FnCx<'_, '_> {
+    /// Report a constant shift by at least the integer type's bit width.
+    pub(super) fn check_shift(&mut self, ty: Ty, right: &Expr, span: Span) {
+        if let Some(int) = self.cx.types.as_int(ty)
+            && let Some(amount) = self.cx.eval(right)
+            && !(0..i128::from(int.bits())).contains(&amount)
+        {
+            let shown = self.ty(ty);
+            self.error(
+                format!("Shift by {amount} is out of range for {shown}"),
+                span,
+            );
+        }
+    }
+
     /// Report arithmetic on constants whose result its type cannot hold, a
     /// constant division by zero, and a constant shift by at least the width.
     pub(super) fn check_constant(&mut self, expr: &Expr) {
@@ -170,14 +184,7 @@ impl FnCx<'_, '_> {
         let shown = self.ty(expr.ty);
         match &expr.kind {
             ExprKind::Binary(BinOp::Shl | BinOp::Shr, _, right) => {
-                if let Some(amount) = self.cx.eval(right)
-                    && !(0..i128::from(int.bits())).contains(&amount)
-                {
-                    self.error(
-                        format!("Shift by {amount} is out of range for {shown}"),
-                        expr.span,
-                    );
-                }
+                self.check_shift(expr.ty, right, expr.span);
             }
             ExprKind::Binary(
                 op @ (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem),

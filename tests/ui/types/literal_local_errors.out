@@ -1,0 +1,29 @@
+status: compile error
+-- stderr
+Error: 'n' holds i32, but this is f64
+   ╭─[ tests/ui/types/literal_local_errors.zr:3:10 ]
+   │
+ 3 │     n += 1.5;
+   │          ─┬─
+   │           ╰─── this is f64
+───╯
+Error: Literal -1 does not fit in u64
+   ╭─[ tests/ui/types/literal_local_errors.zr:4:15 ]
+   │
+ 4 │     var neg = -1;
+   │               ─┬
+   │                ╰── Literal -1 does not fit in u64
+   │
+   │ Help: u64 holds no negative numbers
+───╯
+Error: 'i' is declared as i32, but its value is f64
+   ╭─[ tests/ui/types/literal_local_errors.zr:7:20 ]
+   │
+ 7 │     const i: i32 = f;
+   │                    ┬
+   │                    ╰── this is f64
+   │
+   │ Help: convert it with as
+   │           const i: i32 = f as i32;
+───╯
+[-] Error: aborting due to previous error

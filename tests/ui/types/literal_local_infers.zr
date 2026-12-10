@@ -1,0 +1,74 @@
+fn path_cost(pos: (usize, usize), map: &Vec<str>) u64 {
+    return (pos.0 + pos.1 + map.len()) as u64;
+}
+
+fn solve(maps: &Vec<Vec<str>>) (u64, u64) {
+    var cost = 0;
+    if cost == 0 && 0 == cost {
+        for map in maps {
+            for i, row in map {
+                for j, ch in row {
+                    if ch == '@' {
+                        cost += path_cost((i, j), &map);
+                    }
+                }
+            }
+        }
+    }
+    return (cost, cost + 1);
+}
+
+fn sum<T: Num>(a: T, b: T) T {
+    return a + b;
+}
+
+fn ret_res() i64! {
+    const a = 42;
+    return a;
+}
+
+fn main() {
+    const maps = Vec[Vec["..@", "@.."]];
+    const (a, b) = solve(&maps);
+    var total = 0.0;
+    const step: f32 = 1.5;
+    total += step;
+    var x = 1;
+    var y = 2;
+    (x, y) = (y, x);
+    x += a;
+    const limit = 10;
+    const ok = maps.len() < limit;
+    const lo = 1;
+    const hi = 4;
+    var acc = 0;
+    for i in lo..hi {
+        acc = acc * 10 + i;
+    }
+    var acc_inc = 0;
+    for i in lo..=hi {
+        acc_inc = acc_inc * 10 + i;
+    }
+    const m = 1;
+    const s = sum(m, 2);
+    const k = 1;
+    var v = Vec.new();
+    v.push(k);
+    const ov = 7;
+    const opt: i64? = ov;
+    println(
+        "{} {} {} {} {} {} {} {} {} {} {} {}",
+        a,
+        b,
+        total,
+        x,
+        y,
+        ok,
+        acc,
+        acc_inc,
+        s,
+        v,
+        opt.unwrap(),
+        ret_res().unwrap()
+    );
+}

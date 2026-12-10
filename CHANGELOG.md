@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Language
+- Untyped local variables initialized to a number literal (`var n = 0;`, `var f = 0.0;`) take the type of their first constraining use, else `i32` / `f64`.
 - `Array<T, N>` and `Vec<T>` implement `Eq`, `Ord`, and `Hash` when `T` does.
 
 ### Std
