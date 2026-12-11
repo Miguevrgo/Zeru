@@ -310,6 +310,34 @@ impl Body {
         })
     }
 
+    /// Whether some block can run again: a path from it leads back to it.
+    pub fn loops(&self) -> bool {
+        let mut state = vec![0u8; self.blocks.len()];
+        let mut stack = vec![(BlockId(0), false)];
+        while let Some((block, done)) = stack.pop() {
+            let at = block.0 as usize;
+            if done {
+                state[at] = 2;
+                continue;
+            }
+            match state[at] {
+                1 => return true,
+                2 => continue,
+                _ => {}
+            }
+            state[at] = 1;
+            stack.push((block, true));
+            for next in self.blocks[at].terminator.kind.successors() {
+                match state[next.0 as usize] {
+                    1 => return true,
+                    0 => stack.push((next, false)),
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
     /// Whether every path from the start calls function `me`, this body's
     /// own, before it can return: a recursion that never ends.
     fn recurses_forever(&self, me: FnId) -> bool {

@@ -66,9 +66,10 @@ struct Lower<'a, 'ctx> {
     payload_types: HashMap<Vec<Ty>, StructType<'ctx>>,
     bytes_cache: HashMap<Vec<u8>, PointerValue<'ctx>>,
     functions: Vec<Option<FunctionValue<'ctx>>>,
-    /// A second copy of each function that calls itself: each copy calls
-    /// the other, so LLVM, which never inlines a function into itself,
-    /// inlines one level of the recursion.
+    /// A second copy of each function without loops that calls itself:
+    /// each copy calls the other, so LLVM, which never inlines a function
+    /// into itself, inlines one level of the recursion. With a loop, the
+    /// doubled body costs more than the calls it saves.
     twins: Vec<Option<FunctionValue<'ctx>>>,
     /// While a copy is lowered, the function its calls to itself go to.
     twin_calls: Option<(FnId, FunctionValue<'ctx>)>,
@@ -134,7 +135,8 @@ pub fn lower<'ctx>(
     for (at, (body, &used)) in bodies.iter().zip(&reached).enumerate() {
         let declared = used.then(|| lower.declare(body, ""));
         lower.functions.push(declared);
-        let twin = (used && body.calls(FnId(at as u32))).then(|| lower.declare(body, ".twin"));
+        let recursive = used && body.calls(FnId(at as u32)) && !body.loops();
+        let twin = recursive.then(|| lower.declare(body, ".twin"));
         lower.twins.push(twin);
     }
     // Flushing makes a syscall: inlined into `write_bytes`, it would keep
