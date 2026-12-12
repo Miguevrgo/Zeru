@@ -1,0 +1,6 @@
+status: exit 0
+-- stdout
+2 3
+2 3
+drop1 drop2 drop3 body1 body2 body3
+drop1 drop2 drop3 body1 body2 body3

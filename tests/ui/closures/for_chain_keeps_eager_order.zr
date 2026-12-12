@@ -1,0 +1,53 @@
+struct Limit {
+    value: &var i32,
+}
+fn change(limit: &Limit) {
+    *limit.value = 100;
+}
+fn wrapped() {
+    var limit = 1;
+    const wrapped = Limit { value: &var limit };
+    const v = Vec[1, 2, 3];
+    for n in v.filter(fn(x) x > limit) {
+        print("{} ", n);
+        change(&wrapped);
+    }
+    println("");
+    limit = 1;
+    const kept = v.filter(fn(x) x > limit);
+    for n in kept {
+        print("{} ", n);
+        change(&wrapped);
+    }
+    println("");
+}
+
+struct Trace {
+    n: i32,
+    fn drop(var self) {
+        print("drop{} ", self.n);
+    }
+}
+fn dropped() {
+    const v = Vec[1, 2, 3];
+    for x in v.map(fn(x) {
+        const t = Trace { n: x };
+        return t.n;
+    }) {
+        print("body{} ", x);
+    }
+    println("");
+    const eager = v.map(fn(x) {
+        const t = Trace { n: x };
+        return t.n;
+    });
+    for x in eager {
+        print("body{} ", x);
+    }
+    println("");
+}
+
+fn main() {
+    wrapped();
+    dropped();
+}

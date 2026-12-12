@@ -1,0 +1,16 @@
+import std.collections.binary_heap::{BinaryHeap};
+
+struct Item {
+    value: i32,
+    fn drop(var self) {
+        print("drop{} ", self.value);
+    }
+}
+
+fn main() {
+    var a: BinaryHeap<Item> = BinaryHeap.new();
+    var b: BinaryHeap<Item> = BinaryHeap.new();
+    a.push(Item { value: 1 });
+    b.push(Item { value: 1 });
+    println("{}", a == b);
+}

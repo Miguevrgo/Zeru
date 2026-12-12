@@ -215,10 +215,19 @@ pub struct BinaryHeap<T: Ord> {
         if a.min != b.min || a.data.len() != b.data.len() {
             return false;
         }
-        var x = a.data.copy();
-        var y = b.data.copy();
-        x.sort();
-        y.sort();
-        return x == y;
+        var x: Vec<usize> = Vec.with_capacity(a.data.len());
+        var y: Vec<usize> = Vec.with_capacity(b.data.len());
+        for i in 0..a.data.len() {
+            x.push(i);
+            y.push(i);
+        }
+        x.sort_by(fn(i, j) a.data[i] < a.data[j]);
+        y.sort_by(fn(i, j) b.data[i] < b.data[j]);
+        for k in 0..x.len() {
+            if a.data[x[k]] != b.data[y[k]] {
+                return false;
+            }
+        }
+        return true;
     }
 }

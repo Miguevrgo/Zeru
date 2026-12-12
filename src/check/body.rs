@@ -1370,6 +1370,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if maps && walk.unpack.is_some()
             || self.cx.owns_heap(item)
             || leaves(&mut body.clone())
+            || steps.iter().any(|step| step.traps)
+            || self.calls_write(body)
             || block_effects(self.cx, &mut body.clone(), &read)
         {
             return None;
@@ -1476,6 +1478,46 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
+    /// Whether `block` calls a function it hands a way to write with: a
+    /// pointer, `&var` or `&var [T]` held anywhere in an argument.
+    fn calls_write(&mut self, block: &Block) -> bool {
+        let mut args = Vec::new();
+        block
+            .clone()
+            .for_each_expr(&mut |expr| call_args(expr, &mut args));
+        args.into_iter()
+            .any(|ty| self.may_write(ty, &mut Vec::new()))
+    }
+
+    fn may_write(&mut self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&ty) {
+            return false;
+        }
+        seen.push(ty);
+        let parts = match self.cx.types.kind(ty).clone() {
+            TyKind::Ptr(_) | TyKind::RefMut(_) | TyKind::SliceMut(_) => return true,
+            TyKind::Ref(inner)
+            | TyKind::Slice(inner)
+            | TyKind::Vec(inner)
+            | TyKind::Array(inner, _)
+            | TyKind::Optional(inner)
+            | TyKind::Result(inner) => vec![inner],
+            TyKind::Tuple(parts) => parts,
+            TyKind::Adt(def, _) if self.cx.is_enum(ty).is_some() => self
+                .cx
+                .variants_of(def)
+                .into_iter()
+                .flat_map(|(_, f)| f)
+                .collect(),
+            TyKind::Adt(..) => self.cx.fields_of(ty).into_iter().map(|(_, f)| f).collect(),
+            _ => match self.cx.closures.iter().find(|closure| closure.ty == ty) {
+                Some(closure) => closure.fields.clone(),
+                None => Vec::new(),
+            },
+        };
+        parts.into_iter().any(|part| self.may_write(part, seen))
+    }
+
     fn read_local(&mut self, local: LocalId, span: Span) -> Expr {
         let ty = self.local_ty(local);
         self.mk(ExprKind::Read(Place::Local(local)), ty, span)
@@ -1533,12 +1575,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
             };
             read.push(place.root()?);
         }
-        let mut stmts = self.cx.functions[body.0 as usize].as_ref()?.body.clone();
+        let function = self.cx.functions[body.0 as usize].as_ref()?;
+        let (mut stmts, locals) = (function.body.clone(), function.locals.clone());
+        if locals.iter().any(|local| self.cx.runs_drop(local.ty)) {
+            return None;
+        }
         let step = Step {
             map,
             closure: closure.clone(),
             body,
             ret,
+            traps: can_trap(&mut stmts.clone()),
         };
         (!block_effects(self.cx, &mut stmts, &[])).then_some(step)
     }
@@ -1634,7 +1681,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
         .iter()
         .position(|&n| n == name)?;
         let read = reads(&mut list.clone());
-        if read.is_empty() || block_effects(self.cx, &mut body.clone(), &read) {
+        if read.is_empty()
+            || self.calls_write(body)
+            || block_effects(self.cx, &mut body.clone(), &read)
+        {
             return None;
         }
         let span = iterable.span;
@@ -2020,6 +2070,9 @@ struct Step {
     closure: Expr,
     body: FnId,
     ret: Ty,
+    /// Whether the closure can panic, which a `for` running it element by
+    /// element would do after the body of the elements before.
+    traps: bool,
 }
 
 /// The Vec a temporary `&v` or `&v[0..]` refers to.
@@ -2044,6 +2097,74 @@ fn reads(expr: &mut Expr) -> Vec<LocalId> {
     };
     expr.for_each_child(&mut |e| found.extend(reads(e)));
     found
+}
+
+/// The types of the arguments of every call in `expr`.
+fn call_args(expr: &mut Expr, out: &mut Vec<Ty>) {
+    if let ExprKind::Call(_, args) = &expr.kind {
+        out.extend(args.iter().map(|arg| arg.ty));
+    }
+    match &mut expr.kind {
+        ExprKind::Block(block) => block.for_each_expr(&mut |inner| call_args(inner, out)),
+        _ => expr.for_each_child(&mut |child| call_args(child, out)),
+    }
+}
+
+/// Whether running `block` can panic: checked arithmetic, a division by
+/// anything but a constant other than 0 and -1, a cast, an index, an
+/// unwrap, a `?` or `!`, an assert or a call.
+fn can_trap(block: &mut Block) -> bool {
+    let mut found = false;
+    block.for_each_expr(&mut |expr| found |= traps(expr));
+    found
+}
+
+fn traps(expr: &mut Expr) -> bool {
+    if let ExprKind::Block(block) = &mut expr.kind {
+        return can_trap(block);
+    }
+    let own = match &expr.kind {
+        ExprKind::Binary(BinOp::Div | BinOp::Rem, _, right) => {
+            !matches!(right.kind, ExprKind::Int(value) if value != 0 && value != -1)
+        }
+        ExprKind::Binary(op, ..) | ExprKind::CompoundAssign { op, .. } => matches!(
+            op,
+            BinOp::Add
+                | BinOp::Sub
+                | BinOp::Mul
+                | BinOp::Div
+                | BinOp::Rem
+                | BinOp::Shl
+                | BinOp::Shr
+        ),
+        ExprKind::Read(place)
+        | ExprKind::Copy(place)
+        | ExprKind::Move(place)
+        | ExprKind::AddressOf(place) => indexes(place),
+        ExprKind::Builtin(builtin, _) => {
+            matches!(
+                builtin,
+                Builtin::Unwrap | Builtin::UnwrapErr | Builtin::Slice
+            )
+        }
+        ExprKind::Unary(UnOp::Neg, _)
+        | ExprKind::Cast(_)
+        | ExprKind::Call(..)
+        | ExprKind::Try(_)
+        | ExprKind::Assert { .. } => true,
+        _ => false,
+    };
+    let mut found = own;
+    expr.for_each_child(&mut |child| found |= traps(child));
+    found
+}
+
+fn indexes(place: &Place) -> bool {
+    match place {
+        Place::Index(..) => true,
+        Place::Field(base, _) => indexes(base),
+        _ => false,
+    }
 }
 
 /// Whether `block` can leave the loop it is the body of before the end:
@@ -2085,19 +2206,7 @@ fn effects(cx: &Checker, expr: &mut Expr, watched: &[LocalId]) -> bool {
         None => true,
     };
     let own = match &expr.kind {
-        ExprKind::Call(_, args) => {
-            let writes = |ty: Ty| {
-                matches!(
-                    cx.types.kind(ty),
-                    TyKind::Ptr(_) | TyKind::RefMut(_) | TyKind::SliceMut(_)
-                )
-            };
-            watched.is_empty()
-                || args
-                    .iter()
-                    .any(|arg| writes(arg.ty) || super::closure::holds(&cx.types, arg.ty, &writes))
-        }
-        ExprKind::Print { .. } | ExprKind::Assert { .. } => watched.is_empty(),
+        ExprKind::Call(..) | ExprKind::Print { .. } | ExprKind::Assert { .. } => watched.is_empty(),
         ExprKind::Asm(_) => true,
         ExprKind::Builtin(builtin, _) => {
             watched.is_empty()

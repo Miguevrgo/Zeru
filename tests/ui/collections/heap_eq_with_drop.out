@@ -1,0 +1,4 @@
+status: exit 0
+-- stdout
+true
+drop1 drop1

@@ -80,8 +80,9 @@ of them that ends in `sum`, `product`, `len`, or on numbers `min` and
 `max`, makes no Vec when its closures only read and `map` gives values that
 own no memory: each element goes through every step in turn, as in
 `v.map(fn(x) x * 3).filter(fn(x) x % 2 == 0).sum()`. Nor does a chain a
-`for` walks, when its elements own no memory and the loop changes nothing
-the chain reads and runs to its end.
+`for` walks, when its elements own no memory, its closures cannot panic or
+drop anything, and the loop changes nothing the chain reads and runs to its
+end.
 `any` says whether it accepts some element, `all` whether it accepts every
 one. `sort_by` puts the Vec in the order the closure gives: true when its
 first element goes before its second. `sort_by_key` sorts by what the
