@@ -531,11 +531,24 @@ impl FnCx<'_, '_> {
                     span,
                 )
             }
-            TyKind::Array(_, len) if name == "len" && args.is_empty() => {
-                self.mk(ExprKind::Int(len as i128), Types::USIZE, span)
-            }
-            TyKind::Array(_, len) if name == "is_empty" && args.is_empty() => {
-                self.mk(ExprKind::Bool(len == 0), Types::BOOL, span)
+            TyKind::Array(_, len) if matches!(name, "len" | "is_empty") && args.is_empty() => {
+                let value = match name {
+                    "len" => self.mk(ExprKind::Int(len as i128), Types::USIZE, span),
+                    _ => self.mk(ExprKind::Bool(len == 0), Types::BOOL, span),
+                };
+                if place.is_named() {
+                    return value;
+                }
+                let pointer = self.cx.types.intern(TyKind::Ref(ty));
+                let reach = self.mk(ExprKind::AddressOf(place), pointer, object.span);
+                let value_ty = value.ty;
+                let stmts = [reach, value]
+                    .map(|expr| Stmt {
+                        kind: StmtKind::Expr(expr),
+                        span,
+                    })
+                    .into();
+                self.mk(ExprKind::Block(Block { stmts }), value_ty, span)
             }
             TyKind::Vec(elem) if elem == Types::U8 && STR_METHODS.contains(&name) => {
                 let text = self.mk(ExprKind::Read(place), ty, object.span);

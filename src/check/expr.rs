@@ -390,7 +390,13 @@ impl FnCx<'_, '_> {
         let expected = expected.map(|ty| self.resolve(ty));
         match expected.map(|t| self.cx.types.kind(t)) {
             Some(TyKind::F32) => {
-                let text = self.cx.sources.text(span).replace('_', "");
+                let text: String = self
+                    .cx
+                    .sources
+                    .text(span)
+                    .chars()
+                    .filter(|c| !matches!(c, '_' | '(' | ')') && !c.is_whitespace())
+                    .collect();
                 let nearest = match (text.parse::<f64>(), text.parse::<f32>()) {
                     (Ok(wide), Ok(narrow)) if wide == value => f64::from(narrow),
                     _ => value,
@@ -1255,27 +1261,22 @@ impl FnCx<'_, '_> {
         };
         let optional = |fx: &Self, e: &Expr| matches!(fx.cx.types.kind(e.ty), TyKind::Optional(_));
         let single = optional(self, &l) != optional(self, &r);
-        let (a, b, b_ty, helper) = if single {
-            let (a, b) = match optional(self, &l) {
-                true => (l, r),
-                false => (r, l),
-            };
-            match self.coerce(b, inner) {
-                Ok(b) => (a, b, inner, "__zeru_optional_eq_value"),
-                Err(b) => {
-                    let (at, bt) = (self.ty(a.ty), self.ty(b.ty));
-                    self.error(format!("Cannot compare {at} and {bt}"), span);
-                    return self.error_expr(span);
-                }
+        let (a, b, tys, helper) = if single && optional(self, &l) {
+            match self.coerce(r, inner) {
+                Ok(r) => (l, r, (ty, inner), "__zeru_optional_eq_value"),
+                Err(r) => return self.cannot_compare(l, r, span),
+            }
+        } else if single {
+            match self.coerce(l, inner) {
+                Ok(l) => (l, r, (inner, ty), "__zeru_value_eq_optional"),
+                Err(l) => return self.cannot_compare(l, r, span),
             }
         } else {
             match (self.coerce(l, ty), self.coerce(r, ty)) {
-                (Ok(l), Ok(r)) => (l, r, ty, "__zeru_optional_eq"),
+                (Ok(l), Ok(r)) => (l, r, (ty, ty), "__zeru_optional_eq"),
                 (l, r) => {
                     let (l, r) = (l.unwrap_or_else(|l| l), r.unwrap_or_else(|r| r));
-                    let (lt, rt) = (self.ty(l.ty), self.ty(r.ty));
-                    self.error(format!("Cannot compare {lt} and {rt}"), span);
-                    return self.error_expr(span);
+                    return self.cannot_compare(l, r, span);
                 }
             }
         };
@@ -1288,10 +1289,16 @@ impl FnCx<'_, '_> {
         let Some(id) = self.call_instance(def, vec![inner], span) else {
             return self.error_expr(span);
         };
-        let a = self.address(Place::Temp(Box::new(a)), ty, false, span);
-        let b = self.address(Place::Temp(Box::new(b)), b_ty, false, span);
+        let a = self.address(Place::Temp(Box::new(a)), tys.0, false, span);
+        let b = self.address(Place::Temp(Box::new(b)), tys.1, false, span);
         let equal = self.mk(ExprKind::Call(id, vec![a, b]), Types::BOOL, span);
         not_if(negated, equal)
+    }
+
+    fn cannot_compare(&mut self, l: Expr, r: Expr, span: Span) -> Expr {
+        let (lt, rt) = (self.ty(l.ty), self.ty(r.ty));
+        self.error(format!("Cannot compare {lt} and {rt}"), span);
+        self.error_expr(span)
     }
 
     /// `value << amount` or `>>`: the amount may be any integer, and the

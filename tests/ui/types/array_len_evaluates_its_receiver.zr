@@ -1,0 +1,13 @@
+//@ checked
+fn make() Array<i32, 3> {
+    println("side effect");
+    return [1, 2, 3];
+}
+fn main() {
+    println("{}", make().len());
+    println("{}", make().is_empty());
+    const grid: Array<Array<i32, 2>, 2> = [[1, 2], [3, 4]];
+    var i: usize = 0;
+    i += 99;
+    println("{}", grid[i].len());
+}

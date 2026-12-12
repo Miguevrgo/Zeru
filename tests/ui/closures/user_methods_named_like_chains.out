@@ -1,0 +1,11 @@
+status: exit 0
+-- stdout
+user combinations 2
+2
+user map
+2
+user sum
+42
+user static combinations
+t 3
+t 2

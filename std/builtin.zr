@@ -1072,6 +1072,11 @@ fn __zeru_optional_eq_value<T>(a: &T?, b: &T) bool {
     };
 }
 
+// `a == b` on a T and a T?, in that order.
+fn __zeru_value_eq_optional<T>(a: &T, b: &T?) bool {
+    return __zeru_optional_eq_value(b, a);
+}
+
 // `s.starts_with(prefix)`: whether `s` begins with `prefix`.
 fn __zeru_str_starts_with(s: str, prefix: str) bool {
     return prefix.len() <= s.len() && s[..prefix.len()] == prefix;

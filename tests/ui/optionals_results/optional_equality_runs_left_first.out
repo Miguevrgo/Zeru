@@ -1,0 +1,8 @@
+status: exit 0
+-- stdout
+left
+right
+true
+right
+left
+true

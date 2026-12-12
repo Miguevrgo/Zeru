@@ -1,0 +1,36 @@
+struct Bag {
+    items: Vec<i32>,
+
+    fn combinations(self, k: i32) Vec<i32> {
+        println("user combinations {}", k);
+        return Vec[k];
+    }
+    fn map(self, f: fn(i32) i32) Vec<i32> {
+        println("user map");
+        return Vec[f(1)];
+    }
+    fn sum(self) i32 {
+        println("user sum");
+        return 42;
+    }
+}
+struct Tools {
+    fn combinations(xs: &[i32], k: usize) Vec<i32> {
+        println("user static combinations");
+        return Vec[xs.len() as i32, k as i32];
+    }
+}
+fn main() {
+    const b = Bag { items: Vec[1, 2, 3] };
+    for c in b.combinations(2) {
+        println("{}", c);
+    }
+    for c in b.map(fn(x) x + 1) {
+        println("{}", c);
+    }
+    println("{}", b.sum());
+    const v = Vec[1, 2, 3];
+    for c in Tools.combinations(v[..], 2) {
+        println("t {}", c);
+    }
+}

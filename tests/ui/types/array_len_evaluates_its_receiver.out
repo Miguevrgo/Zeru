@@ -1,0 +1,8 @@
+status: signal 6
+-- stdout
+side effect
+3
+side effect
+false
+-- stderr
+panic at tests/ui/types/array_len_evaluates_its_receiver.zr:12:19: index out of bounds

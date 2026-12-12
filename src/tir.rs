@@ -603,6 +603,16 @@ pub enum Place {
 }
 
 impl Place {
+    /// Whether reaching this place only names a local or its fields:
+    /// nothing to evaluate and no bound to check.
+    pub fn is_named(&self) -> bool {
+        match self {
+            Place::Local(_) | Place::Capture(_) => true,
+            Place::Field(base, _) => base.is_named(),
+            _ => false,
+        }
+    }
+
     /// The local it starts from, unless it starts from a pointer or a
     /// temporary.
     pub fn root(&self) -> Option<LocalId> {

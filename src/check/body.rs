@@ -1672,14 +1672,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
         walk: &Walk,
         body: &Block,
     ) -> Option<Vec<Stmt>> {
-        let (name, list, k, elem) = fused_call(&self.cx.types, iterable, walk)?;
+        let (id, list, k, elem) = fused_call(&self.cx.types, walk)?;
         let kind = [
             "combinations",
             "combinations_with_replacement",
             "permutations",
         ]
         .iter()
-        .position(|&n| n == name)?;
+        .position(|name| self.calls(id, name))?;
         let read = reads(&mut list.clone());
         if read.is_empty()
             || self.calls_write(body)
@@ -2263,21 +2263,11 @@ fn effects(cx: &Checker, expr: &mut Expr, watched: &[LocalId]) -> bool {
 
 /// [`effects`] for each statement of `block`, the places a `for` takes
 /// tuples apart into included.
-fn fused_call<'a>(
-    types: &Types,
-    iterable: &'a Expression,
-    walk: &'a Walk,
-) -> Option<(&'a str, &'a Expr, &'a Expr, Ty)> {
-    let ExpressionKind::Call { function, .. } = &iterable.kind else {
-        return None;
-    };
-    let ExpressionKind::Get { name, .. } = &function.kind else {
-        return None;
-    };
+fn fused_call<'a>(types: &Types, walk: &'a Walk) -> Option<(FnId, &'a Expr, &'a Expr, Ty)> {
     let Place::Temp(call) = &walk.seq else {
         return None;
     };
-    let ExprKind::Call(_, args) = &call.kind else {
+    let ExprKind::Call(id, args) = &call.kind else {
         return None;
     };
     let [list, arg] = &args[..] else {
@@ -2286,7 +2276,7 @@ fn fused_call<'a>(
     let TyKind::Slice(elem) = *types.kind(list.ty) else {
         return None;
     };
-    Some((name, list, arg, elem))
+    Some((*id, list, arg, elem))
 }
 
 fn block_effects(cx: &Checker, block: &mut Block, watched: &[LocalId]) -> bool {

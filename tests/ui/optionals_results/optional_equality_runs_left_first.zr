@@ -1,0 +1,12 @@
+fn plain() i32 {
+    println("left");
+    return 1;
+}
+fn maybe() i32? {
+    println("right");
+    return 1;
+}
+fn main() {
+    println("{}", plain() == maybe());
+    println("{}", maybe() == plain());
+}
