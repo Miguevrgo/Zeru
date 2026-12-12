@@ -339,8 +339,9 @@ pub fn test(
             .stdout(writer.try_clone()?)
             .stderr(writer)
             .spawn()?;
-        let mut output = String::new();
-        std::io::Read::read_to_string(&mut reader, &mut output)?;
+        let mut output = Vec::new();
+        std::io::Read::read_to_end(&mut reader, &mut output)?;
+        let output = String::from_utf8_lossy(&output).into_owned();
         match child.wait()? {
             done if done.success() => {
                 println!("{green}[PASS]{reset} {at} {name}");

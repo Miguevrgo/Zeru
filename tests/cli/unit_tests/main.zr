@@ -17,7 +17,7 @@ fn main() {
 
     test("add fails on purpose") {
         println("printed before failing");
-        assert(add(2, 2) == 5, "got {}", add(2, 2));
+        assert(add(2, 2) == 5, "got {}{}", add(2, 2), 255 as u8 as str);
     }
 
     test("an error fails the test") {

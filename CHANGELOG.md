@@ -21,7 +21,7 @@
 - Demand-driven stdlib checking and tighter lowering reachability, static relocation codegen, deduplicated constant strings, pairwise float `simd::sum`, and short-circuit compound comparisons.
 
 ### Fixed
-- `a.len()` and `a.is_empty()` on an array evaluate `a`; `x == y` on a value and an optional evaluates `x` first; an `f32` literal in parentheses keeps its value; user methods named `combinations` or `permutations` are no longer replaced by the std ones.
+- `a.len()` and `a.is_empty()` on an array evaluate `a`; `x == y` on a value and an optional evaluates `x` first; an `f32` literal in parentheses keeps its value; user methods named `combinations` or `permutations` are no longer replaced by the std ones; `zeru test` shows output that is not UTF-8.
 - Borrow checker tracks `&var [T]` and composite `&var` parameters, `VecExtend` loans, `Sink::Text` mutations, and promotes the exact borrowed temporary.
 - `os::run` and `os::output` return `EINVAL` for an argument holding a NUL instead of cutting it; `os::random` panics when `getrandom` fails for good instead of looping.
 - `os::output` reaps its child on read errors and retries `EINTR`; `term::key` retries `EINTR` and skips unlisted escape sequences; `OutStream.flush` preserves its buffer on write failure.

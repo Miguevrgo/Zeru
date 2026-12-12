@@ -494,7 +494,7 @@ fn test_runs_each_test_alone() {
             "{mode} {stdout}"
         );
         assert!(
-            stdout.contains("       printed before failing\n"),
+            stdout.contains("       printed before failing\n") && stdout.contains("got 4\u{FFFD}"),
             "{stdout}"
         );
         assert!(
