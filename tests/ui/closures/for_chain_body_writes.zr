@@ -1,0 +1,66 @@
+struct Write {
+    dst: &var i32,
+    fn drop(var self) {
+        *self.dst = 100;
+    }
+}
+struct View {
+    items: &var [i32],
+}
+fn dropped() {
+    var limit = 1;
+    const r = &var limit;
+    const v = Vec[1, 2, 3];
+    for n in v.map(fn(x) x +% limit) {
+        print("{} ", n);
+        const _w = Write { dst: r };
+    }
+    println("");
+    limit = 1;
+    const kept = v.map(fn(x) x +% limit);
+    for n in kept {
+        print("{} ", n);
+        const _w = Write { dst: r };
+    }
+    println("");
+}
+
+fn through_field() {
+    var values = Vec[1, 2, 3];
+    const view = View { items: &var values[..] };
+    for x in values.map(fn(i) i) {
+        print("{} ", x);
+        view.items[1] = 77;
+    }
+    println("");
+    view.items[1] = 2;
+    const eager = values.map(fn(i) i);
+    for x in eager {
+        print("{} ", x);
+        view.items[1] = 77;
+    }
+    println("");
+}
+
+fn picks() {
+    var nums = Vec[1, 2, 3];
+    const view = nums[..];
+    const snapshot = view.combinations(1);
+    for c in snapshot {
+        print("{} ", c);
+        nums[1] = 77;
+    }
+    nums[1] = 2;
+    println("");
+    for c in view.combinations(1) {
+        print("{} ", c);
+        nums[1] = 77;
+    }
+    println("");
+}
+
+fn main() {
+    dropped();
+    through_field();
+    picks();
+}

@@ -1353,8 +1353,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     /// `for x in chain { body }`, `chain` some `map` and `filter` calls on
     /// a list, walked as that list with no Vec made, when `x` owns no
-    /// memory and `body` changes nothing the chain reads, by name or
-    /// through a reference.
+    /// memory, no step can panic and `body` is [`Plain`].
     fn fuse_for(&mut self, iterable: &Expression, walk: &Walk, body: &Block) -> Option<Vec<Stmt>> {
         let Place::Temp(vec) = &walk.seq else {
             return None;
@@ -1362,17 +1361,18 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if !matches!(iterable.kind, ExpressionKind::Call { .. }) {
             return None;
         }
-        let (list, steps, mut read) = self.chain(vec)?;
+        let (list, steps, read) = self.chain(vec)?;
         let maps = steps.iter().any(|step| step.map);
-        let borrowed = (0..self.locals.len()).filter(|&at| self.borrowed[at]);
-        read.extend(borrowed.map(|at| LocalId(at as u32)));
         let item = self.local_ty(walk.var);
+        let stores = walk
+            .unpack
+            .as_ref()
+            .is_some_and(|unpack| !stores(unpack).is_empty());
         if maps && walk.unpack.is_some()
+            || stores
             || self.cx.owns_heap(item)
-            || leaves(&mut body.clone())
             || steps.iter().any(|step| step.traps)
-            || self.calls_write(body)
-            || block_effects(self.cx, &mut body.clone(), &read)
+            || !self.plain_body(body, &read)
         {
             return None;
         }
@@ -1478,44 +1478,180 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
-    /// Whether `block` calls a function it hands a way to write with: a
-    /// pointer, `&var` or `&var [T]` held anywhere in an argument.
-    fn calls_write(&mut self, block: &Block) -> bool {
-        let mut args = Vec::new();
-        block
-            .clone()
-            .for_each_expr(&mut |expr| call_args(expr, &mut args));
-        args.into_iter()
-            .any(|ty| self.may_write(ty, &mut Vec::new()))
+    /// Whether a loop `body` is [`Plain`], beside the chain reading `read`.
+    fn plain_body(&mut self, body: &Block, read: &[LocalId]) -> bool {
+        let locals: Vec<Ty> = self.locals.iter().map(|local| local.ty).collect();
+        let mut read = read.to_vec();
+        read.extend(
+            (0..self.locals.len())
+                .filter(|&at| self.borrowed[at])
+                .map(|at| LocalId(at as u32)),
+        );
+        let plain = Plain {
+            locals: &locals,
+            read: &read,
+            body: true,
+            traps: true,
+        };
+        self.plain_block(&mut body.clone(), &plain)
     }
 
-    fn may_write(&mut self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
-        if seen.contains(&ty) {
-            return false;
+    fn plain_block(&mut self, block: &mut Block, plain: &Plain) -> bool {
+        block
+            .stmts
+            .iter_mut()
+            .all(|stmt| self.plain_stmt(stmt, plain))
+    }
+
+    fn plain_stmt(&mut self, stmt: &mut Stmt, plain: &Plain) -> bool {
+        match &mut stmt.kind {
+            StmtKind::Let(local, value) => {
+                self.droppless(plain.locals[local.0 as usize]) && self.plain(value, plain)
+            }
+            StmtKind::Expr(value) => self.plain(value, plain),
+            StmtKind::Return(value) => {
+                !plain.body && value.as_mut().is_none_or(|value| self.plain(value, plain))
+            }
+            StmtKind::Continue => true,
+            StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.plain(cond, plain)
+                    && self.plain_block(then, plain)
+                    && otherwise
+                        .as_mut()
+                        .is_none_or(|block| self.plain_block(block, plain))
+            }
+            StmtKind::While { cond, body } => {
+                self.plain(cond, plain) && self.plain_block(body, plain)
+            }
+            StmtKind::ForRange {
+                start, end, body, ..
+            } => {
+                self.plain(start, plain) && self.plain(end, plain) && self.plain_block(body, plain)
+            }
+            StmtKind::Block(block) => self.plain_block(block, plain),
+            StmtKind::Break | StmtKind::ForEach { .. } => false,
         }
-        seen.push(ty);
-        let parts = match self.cx.types.kind(ty).clone() {
-            TyKind::Ptr(_) | TyKind::RefMut(_) | TyKind::SliceMut(_) => return true,
-            TyKind::Ref(inner)
-            | TyKind::Slice(inner)
-            | TyKind::Vec(inner)
-            | TyKind::Array(inner, _)
-            | TyKind::Optional(inner)
-            | TyKind::Result(inner) => vec![inner],
-            TyKind::Tuple(parts) => parts,
-            TyKind::Adt(def, _) if self.cx.is_enum(ty).is_some() => self
-                .cx
-                .variants_of(def)
-                .into_iter()
-                .flat_map(|(_, f)| f)
-                .collect(),
-            TyKind::Adt(..) => self.cx.fields_of(ty).into_iter().map(|(_, f)| f).collect(),
-            _ => match self.cx.closures.iter().find(|closure| closure.ty == ty) {
-                Some(closure) => closure.fields.clone(),
-                None => Vec::new(),
-            },
+    }
+
+    fn plain(&mut self, expr: &mut Expr, plain: &Plain) -> bool {
+        if let ExprKind::Block(block) = &mut expr.kind {
+            return self.plain_block(block, plain);
+        }
+        let traps = plain.traps;
+        let checked = |op: &BinOp, ty: Ty, types: &Types| {
+            let int = types.as_int(ty).is_some();
+            int && matches!(
+                op,
+                BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::Rem
+                    | BinOp::Shl
+                    | BinOp::Shr
+            )
         };
-        parts.into_iter().any(|part| self.may_write(part, seen))
+        let own = match &expr.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Void
+            | ExprKind::None
+            | ExprKind::Block(_)
+            | ExprKind::Read(_)
+            | ExprKind::Copy(_)
+            | ExprKind::And(..)
+            | ExprKind::Or(..)
+            | ExprKind::Unary(UnOp::Not, _) => true,
+            ExprKind::Move(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::Struct(_)
+            | ExprKind::Array(_)
+            | ExprKind::ArrayRepeat(..)
+            | ExprKind::Variant(..)
+            | ExprKind::Some(_)
+            | ExprKind::Ok(_)
+            | ExprKind::Err(_) => self.droppless(expr.ty),
+            ExprKind::AddressOf(_) => matches!(
+                self.cx.types.kind(expr.ty),
+                TyKind::Ref(_) | TyKind::Slice(_)
+            ),
+            ExprKind::Unary(UnOp::Neg, _) | ExprKind::Cast(_) => traps,
+            ExprKind::Binary(BinOp::PtrAdd | BinOp::PtrSub, ..) => false,
+            ExprKind::Binary(op @ (BinOp::Div | BinOp::Rem), _, right) => {
+                traps
+                    || !checked(op, right.ty, &self.cx.types)
+                    || matches!(right.kind, ExprKind::Int(value) if value != 0 && value != -1)
+            }
+            ExprKind::Binary(op, left, _) => traps || !checked(op, left.ty, &self.cx.types),
+            ExprKind::Builtin(builtin, _) => match builtin {
+                Builtin::Len
+                | Builtin::VecIsEmpty
+                | Builtin::IsSome
+                | Builtin::IsNone
+                | Builtin::IsOk
+                | Builtin::IsErr
+                | Builtin::Bits(_)
+                | Builtin::Sqrt => true,
+                Builtin::Unwrap | Builtin::UnwrapErr | Builtin::Slice => traps,
+                _ => false,
+            },
+            ExprKind::Assign { place, value, .. } => self.writable(place, value.ty, plain),
+            ExprKind::CompoundAssign { place, op, value } => {
+                self.writable(place, value.ty, plain)
+                    && (traps || !checked(op, value.ty, &self.cx.types))
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let scrutinee_ty = self.place_ty(scrutinee);
+                scrutinee_ty.is_some_and(|ty| self.droppless(ty))
+                    && arms.iter().all(|arm| {
+                        arm.bindings
+                            .iter()
+                            .all(|(local, _)| self.droppless(plain.locals[local.0 as usize]))
+                    })
+            }
+            ExprKind::Print { .. } => plain.body,
+            ExprKind::Assert { .. } => plain.body && traps,
+            ExprKind::Call(..)
+            | ExprKind::Try(_)
+            | ExprKind::Unpack { .. }
+            | ExprKind::Asm(_)
+            | ExprKind::VecLiteral(_)
+            | ExprKind::VecRepeat(..) => false,
+        };
+        let index = match &expr.kind {
+            ExprKind::Read(place)
+            | ExprKind::Copy(place)
+            | ExprKind::Move(place)
+            | ExprKind::AddressOf(place)
+            | ExprKind::Match {
+                scrutinee: place, ..
+            } => indexes(place),
+            _ => false,
+        };
+        let mut children = true;
+        expr.for_each_child(&mut |child| children &= self.plain(child, plain));
+        own && children && (traps || !index)
+    }
+
+    /// Whether `plain` code may write `place`: a local of its own, or a
+    /// field of one, that the chain does not read and whose old value runs
+    /// no drop.
+    fn writable(&mut self, place: &Place, ty: Ty, plain: &Plain) -> bool {
+        let Place::Local(own) = place.base() else {
+            return false;
+        };
+        !indexes(place) && !plain.read.contains(own) && self.droppless(ty)
+    }
+
+    fn droppless(&mut self, ty: Ty) -> bool {
+        let ty = self.resolve(ty);
+        !self.cx.runs_drop(ty)
     }
 
     fn read_local(&mut self, local: LocalId, span: Span) -> Expr {
@@ -1544,9 +1680,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 let mut walked = list.clone();
                 let read = reads(&mut walked);
                 let open = self.resolve(list.ty);
+                let only = Plain {
+                    locals: &[],
+                    read: &[],
+                    body: true,
+                    traps: true,
+                };
                 if read.is_empty()
                     || self.cx.types.contains_var(open)
-                    || effects(self.cx, &mut walked, &[])
+                    || !self.plain(&mut walked, &only)
                 {
                     return None;
                 }
@@ -1576,18 +1718,26 @@ impl<'c, 'a> FnCx<'c, 'a> {
             read.push(place.root()?);
         }
         let function = self.cx.functions[body.0 as usize].as_ref()?;
-        let (mut stmts, locals) = (function.body.clone(), function.locals.clone());
-        if locals.iter().any(|local| self.cx.runs_drop(local.ty)) {
+        let mut stmts = function.body.clone();
+        let locals: Vec<Ty> = function.locals.iter().map(|local| local.ty).collect();
+        let mut plain = Plain {
+            locals: &locals,
+            read: &[],
+            body: false,
+            traps: true,
+        };
+        if !self.plain_block(&mut stmts, &plain) {
             return None;
         }
-        let step = Step {
+        plain.traps = false;
+        let traps = !self.plain_block(&mut stmts, &plain);
+        Some(Step {
             map,
             closure: closure.clone(),
             body,
             ret,
-            traps: can_trap(&mut stmts.clone()),
-        };
-        (!block_effects(self.cx, &mut stmts, &[])).then_some(step)
+            traps,
+        })
     }
 
     /// Whether `id` is the prelude's `__zeru_vec_<name>`.
@@ -1665,7 +1815,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     /// `for c in v.combinations(k) { body }`, or `combinations_with_replacement`
     /// or `permutations`, walked one pick at a time in a buffer `c` views,
-    /// with no Vec of every pick made: when `body` writes nothing `v` reads.
+    /// with no Vec of every pick made, when `body` is [`Plain`].
     fn fuse_picks(
         &mut self,
         iterable: &Expression,
@@ -1681,10 +1831,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         .iter()
         .position(|name| self.calls(id, name))?;
         let read = reads(&mut list.clone());
-        if read.is_empty()
-            || self.calls_write(body)
-            || block_effects(self.cx, &mut body.clone(), &read)
-        {
+        if read.is_empty() || walk.unpack.is_some() || !self.plain_body(body, &read) {
             return None;
         }
         let span = iterable.span;
@@ -2065,6 +2212,19 @@ enum Walked {
 
 /// One `map` or `filter` of a chain a loop runs element by element: the
 /// closure, the function it runs and what that returns.
+/// What fused code may do, as it runs element by element between the
+/// steps of a chain instead of after them: read, keep locals and write its
+/// own locals the chain does not read, none of them running drop; a loop
+/// `body` may also print and leave an element with `continue`, a closure
+/// return; panic only when `traps`. Anything else (a call, a write through
+/// a reference or an index, leaving the loop) keeps the chain eager.
+struct Plain<'a> {
+    locals: &'a [Ty],
+    read: &'a [LocalId],
+    body: bool,
+    traps: bool,
+}
+
 struct Step {
     map: bool,
     closure: Expr,
@@ -2099,66 +2259,7 @@ fn reads(expr: &mut Expr) -> Vec<LocalId> {
     found
 }
 
-/// The types of the arguments of every call in `expr`.
-fn call_args(expr: &mut Expr, out: &mut Vec<Ty>) {
-    if let ExprKind::Call(_, args) = &expr.kind {
-        out.extend(args.iter().map(|arg| arg.ty));
-    }
-    match &mut expr.kind {
-        ExprKind::Block(block) => block.for_each_expr(&mut |inner| call_args(inner, out)),
-        _ => expr.for_each_child(&mut |child| call_args(child, out)),
-    }
-}
-
-/// Whether running `block` can panic: checked arithmetic, a division by
-/// anything but a constant other than 0 and -1, a cast, an index, an
-/// unwrap, a `?` or `!`, an assert or a call.
-fn can_trap(block: &mut Block) -> bool {
-    let mut found = false;
-    block.for_each_expr(&mut |expr| found |= traps(expr));
-    found
-}
-
-fn traps(expr: &mut Expr) -> bool {
-    if let ExprKind::Block(block) = &mut expr.kind {
-        return can_trap(block);
-    }
-    let own = match &expr.kind {
-        ExprKind::Binary(BinOp::Div | BinOp::Rem, _, right) => {
-            !matches!(right.kind, ExprKind::Int(value) if value != 0 && value != -1)
-        }
-        ExprKind::Binary(op, ..) | ExprKind::CompoundAssign { op, .. } => matches!(
-            op,
-            BinOp::Add
-                | BinOp::Sub
-                | BinOp::Mul
-                | BinOp::Div
-                | BinOp::Rem
-                | BinOp::Shl
-                | BinOp::Shr
-        ),
-        ExprKind::Read(place)
-        | ExprKind::Copy(place)
-        | ExprKind::Move(place)
-        | ExprKind::AddressOf(place) => indexes(place),
-        ExprKind::Builtin(builtin, _) => {
-            matches!(
-                builtin,
-                Builtin::Unwrap | Builtin::UnwrapErr | Builtin::Slice
-            )
-        }
-        ExprKind::Unary(UnOp::Neg, _)
-        | ExprKind::Cast(_)
-        | ExprKind::Call(..)
-        | ExprKind::Try(_)
-        | ExprKind::Assert { .. } => true,
-        _ => false,
-    };
-    let mut found = own;
-    expr.for_each_child(&mut |child| found |= traps(child));
-    found
-}
-
+/// Whether reaching `place` indexes, which can panic.
 fn indexes(place: &Place) -> bool {
     match place {
         Place::Index(..) => true,
@@ -2167,102 +2268,6 @@ fn indexes(place: &Place) -> bool {
     }
 }
 
-/// Whether `block` can leave the loop it is the body of before the end:
-/// a `break`, a `return`, or a `?` or `!` that returns.
-fn leaves(block: &mut Block) -> bool {
-    let mut found = block.stmts.iter_mut().any(|stmt| match &mut stmt.kind {
-        StmtKind::Return(_) | StmtKind::Break => true,
-        StmtKind::If {
-            then, otherwise, ..
-        } => leaves(then) || otherwise.as_mut().is_some_and(leaves),
-        StmtKind::While { body, .. }
-        | StmtKind::ForRange { body, .. }
-        | StmtKind::ForEach { body, .. }
-        | StmtKind::Block(body) => leaves(body),
-        _ => false,
-    });
-    block.for_each_expr(&mut |expr| found |= returns(expr));
-    found
-}
-
-fn returns(expr: &mut Expr) -> bool {
-    match &mut expr.kind {
-        ExprKind::Try(_) => true,
-        ExprKind::Block(block) => leaves(block),
-        _ => {
-            let mut found = false;
-            expr.for_each_child(&mut |child| found |= returns(child));
-            found
-        }
-    }
-}
-
-/// When `watched` is non-empty, whether `expr` writes or mutably borrows any
-/// local in `watched` (or writes through a pointer). When `watched` is empty,
-/// whether `expr` performs any side effect or write at all.
-fn effects(cx: &Checker, expr: &mut Expr, watched: &[LocalId]) -> bool {
-    let hit = |place: &Place| match place.root() {
-        Some(root) => watched.is_empty() || watched.contains(&root),
-        None => true,
-    };
-    let own = match &expr.kind {
-        ExprKind::Call(..) | ExprKind::Print { .. } | ExprKind::Assert { .. } => watched.is_empty(),
-        ExprKind::Asm(_) => true,
-        ExprKind::Builtin(builtin, _) => {
-            watched.is_empty()
-                && !matches!(
-                    builtin,
-                    Builtin::Len
-                        | Builtin::VecIsEmpty
-                        | Builtin::VecCapacity
-                        | Builtin::VecGet
-                        | Builtin::SlotRef
-                        | Builtin::NeedsDrop
-                        | Builtin::IsSome
-                        | Builtin::IsNone
-                        | Builtin::IsOk
-                        | Builtin::IsErr
-                        | Builtin::Unwrap
-                        | Builtin::UnwrapErr
-                        | Builtin::Slice
-                        | Builtin::HashBits
-                        | Builtin::Bits(_)
-                        | Builtin::Sqrt
-                )
-        }
-        ExprKind::Assign { place, .. } | ExprKind::CompoundAssign { place, .. } => hit(place),
-        ExprKind::Unpack { target, .. } => stores(target).into_iter().any(hit),
-        ExprKind::AddressOf(place) => match cx.types.kind(expr.ty) {
-            TyKind::RefMut(_) | TyKind::SliceMut(_) => hit(place),
-            TyKind::Ref(inner) => cx
-                .closures
-                .iter()
-                .find(|closure| closure.ty == *inner)
-                .is_some_and(|closure| {
-                    closure
-                        .fields
-                        .iter()
-                        .any(|&f| matches!(cx.types.kind(f), TyKind::RefMut(_)))
-                }),
-            _ => false,
-        },
-        _ => false,
-    };
-    if own {
-        return true;
-    }
-    if let ExprKind::Block(block) = &mut expr.kind
-        && block_effects(cx, block, watched)
-    {
-        return true;
-    }
-    let mut found = false;
-    expr.for_each_child(&mut |e| found |= effects(cx, e, watched));
-    found
-}
-
-/// [`effects`] for each statement of `block`, the places a `for` takes
-/// tuples apart into included.
 fn fused_call<'a>(types: &Types, walk: &'a Walk) -> Option<(FnId, &'a Expr, &'a Expr, Ty)> {
     let Place::Temp(call) = &walk.seq else {
         return None;
@@ -2277,34 +2282,6 @@ fn fused_call<'a>(types: &Types, walk: &'a Walk) -> Option<(FnId, &'a Expr, &'a 
         return None;
     };
     Some((*id, list, arg, elem))
-}
-
-fn block_effects(cx: &Checker, block: &mut Block, watched: &[LocalId]) -> bool {
-    let mut found = false;
-    for stmt in &mut block.stmts {
-        let mut one = Block {
-            stmts: vec![stmt.clone()],
-        };
-        one.for_each_expr(&mut |e| found |= effects(cx, e, watched));
-        for inner in nested(stmt) {
-            found |= block_effects(cx, inner, watched);
-        }
-    }
-    found
-}
-
-/// The blocks a statement holds.
-fn nested(stmt: &mut Stmt) -> Vec<&mut Block> {
-    match &mut stmt.kind {
-        StmtKind::If {
-            then, otherwise, ..
-        } => std::iter::once(then).chain(otherwise).collect(),
-        StmtKind::While { body, .. }
-        | StmtKind::ForRange { body, .. }
-        | StmtKind::ForEach { body, .. }
-        | StmtKind::Block(body) => vec![body],
-        _ => Vec::new(),
-    }
 }
 
 /// The existing places a tuple is taken apart into.

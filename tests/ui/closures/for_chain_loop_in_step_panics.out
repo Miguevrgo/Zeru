@@ -1,0 +1,3 @@
+status: signal 6
+-- stderr
+panic at tests/ui/closures/for_chain_loop_in_step_panics.zr:6:18: index out of bounds

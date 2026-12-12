@@ -1,0 +1,13 @@
+//@ checked
+fn main() {
+    const v: Vec<usize> = Vec[0, 2];
+    const a = [[0], [1]];
+    for x in v.map(fn(i) {
+        for n in a[i] {
+            return n;
+        }
+        return 42;
+    }) {
+        println("{}", x);
+    }
+}
