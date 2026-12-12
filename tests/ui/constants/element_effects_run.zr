@@ -1,0 +1,13 @@
+fn increment(n: &var i32) i32 {
+    *n += 1;
+    return *n;
+}
+fn f() i32 {
+    var n = 0;
+    const x = [increment(&var n), 0][1];
+    return n + x;
+}
+const X = f();
+fn main() {
+    println("{} {}", X, f());
+}

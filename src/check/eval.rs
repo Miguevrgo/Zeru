@@ -128,6 +128,7 @@ struct Eval<'c, 'a> {
     frames: Vec<Frame>,
     steps: u64,
     drops: HashMap<Ty, bool>,
+    literals: HashMap<*const Expr, bool>,
     exit: DefId,
     swap: DefId,
     size: DefId,
@@ -158,6 +159,7 @@ impl Checker<'_> {
             frames: vec![Frame::new(body, span)],
             steps: 0,
             drops: HashMap::new(),
+            literals: HashMap::new(),
         };
         let value = eval.expr(expr);
         let ended = match value {
@@ -806,7 +808,7 @@ impl Eval<'_, '_> {
 
     /// Where `place` is, its indices evaluated and checked.
     fn loc(&mut self, place: &Place) -> Run<Loc> {
-        if !matches!(place, Place::Temp(_)) && shape(place).is_some() {
+        if self.reads_literal(place) {
             let part = self.literal_part(place)?;
             let held = self.expr(part)?;
             return Ok(self.temp(held));
@@ -875,7 +877,7 @@ impl Eval<'_, '_> {
         if let Some(value) = self.reinterpret(place)? {
             return Ok(value);
         }
-        if !matches!(place, Place::Temp(_)) && shape(place).is_some() {
+        if self.reads_literal(place) {
             let part = self.literal_part(place)?;
             return self.expr(part);
         }
@@ -937,6 +939,25 @@ impl Eval<'_, '_> {
             None if bits == 32 => Value::Float(f64::from(f32::from_bits(raw as u32))),
             None => Value::Float(f64::from_bits(raw)),
         }))
+    }
+
+    /// Whether `place` reads a part of a written-out literal, which
+    /// `literal_part` picks without building the rest. A constant table is
+    /// read many times, so each literal is looked through once.
+    fn reads_literal(&mut self, place: &Place) -> bool {
+        let mut root = place;
+        while let Place::Index(base, _) | Place::Field(base, _) = root {
+            root = base;
+        }
+        let Place::Temp(expr) = root else {
+            return false;
+        };
+        !std::ptr::eq(root, place)
+            && shape(place).is_some()
+            && *self
+                .literals
+                .entry(&**expr)
+                .or_insert_with(|| literal(expr))
     }
 
     /// The part of a written-out array, tuple or struct that `place` picks,
@@ -1483,7 +1504,7 @@ impl Eval<'_, '_> {
             }));
         }
         if let Some(order) = comparison(op) {
-            return Ok(Value::Bool(order(compare(&l, &r))));
+            return Ok(Value::Bool(order(self.compare(&l, &r))));
         }
         Ok(match (l, r) {
             (Value::Int(a), Value::Int(b)) => {
@@ -1522,6 +1543,40 @@ impl Eval<'_, '_> {
             _ => return cannot("do this operation", span),
         })
     }
+
+    /// How `a` and `b` order, -1, 0 or 1, as the program compares them: the
+    /// first part that differs decides, and a NaN gives 2, so that only `!=`
+    /// holds.
+    fn compare(&self, a: &Value, b: &Value) -> i32 {
+        let sign = |o: std::cmp::Ordering| o as i32;
+        match (a, b) {
+            (Value::Int(a), Value::Int(b)) => sign(a.cmp(b)),
+            (Value::Bool(a), Value::Bool(b)) => sign(a.cmp(b)),
+            (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).map_or(2, sign),
+            (Value::Text(a), Value::Text(b)) => sign(a.cmp(b)),
+            (Value::Variant(a, _), Value::Variant(b, _)) => sign(a.cmp(b)),
+            (Value::Parts(a), Value::Parts(b)) => a
+                .iter()
+                .zip(b)
+                .map(|(a, b)| self.compare(a, b))
+                .find(|&o| o != 0)
+                .unwrap_or_else(|| sign(a.len().cmp(&b.len()))),
+            (Value::Ref(_) | Value::Slice(..), _) => self.compare(&self.load(a), &self.load(b)),
+            _ => 0,
+        }
+    }
+
+    /// What the reference or slice `value` points at.
+    fn load(&self, value: &Value) -> Value {
+        match value {
+            Value::Ref(loc) => self.get(loc),
+            Value::Slice(base, start, len) => match self.at(base) {
+                Value::Parts(parts) => Value::Parts(parts[*start..start + len].to_vec()),
+                _ => unreachable!("a slice is of an array"),
+            },
+            other => other.clone(),
+        }
+    }
 }
 
 /// A part of a sequence a loop walks: a place, or a byte of text.
@@ -1541,27 +1596,6 @@ fn comparison(op: BinOp) -> Option<fn(i32) -> bool> {
         BinOp::Ge => |o| o == 0 || o == 1,
         _ => return None,
     })
-}
-
-/// How `a` and `b` order, -1, 0 or 1, as the program compares them: the
-/// first part that differs decides, and a NaN gives 2, so that only `!=`
-/// holds.
-fn compare(a: &Value, b: &Value) -> i32 {
-    let sign = |o: std::cmp::Ordering| o as i32;
-    match (a, b) {
-        (Value::Int(a), Value::Int(b)) => sign(a.cmp(b)),
-        (Value::Bool(a), Value::Bool(b)) => sign(a.cmp(b)),
-        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).map_or(2, sign),
-        (Value::Text(a), Value::Text(b)) => sign(a.cmp(b)),
-        (Value::Variant(a, _), Value::Variant(b, _)) => sign(a.cmp(b)),
-        (Value::Parts(a), Value::Parts(b)) => a
-            .iter()
-            .zip(b)
-            .map(|(a, b)| compare(a, b))
-            .find(|&o| o != 0)
-            .unwrap_or_else(|| sign(a.len().cmp(&b.len()))),
-        _ => 0,
-    }
 }
 
 /// `x` as a value of the float type `ty` holds it.
@@ -1619,5 +1653,26 @@ fn shape(place: &Place) -> Option<&Expr> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Whether `expr` is written out in literals only, as a constant's value is:
+/// it runs nothing, and its elements share one shape.
+fn literal(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Array(items) | ExprKind::Tuple(items) | ExprKind::Variant(_, items) => {
+            items.iter().all(literal)
+        }
+        ExprKind::Struct(fields) => fields.iter().all(|(_, field)| literal(field)),
+        ExprKind::Some(inner) | ExprKind::Ok(inner) | ExprKind::Err(inner) => literal(inner),
+        kind => matches!(
+            kind,
+            ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Str(_)
+                | ExprKind::Void
+                | ExprKind::None
+        ),
     }
 }

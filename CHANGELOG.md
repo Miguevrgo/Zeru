@@ -39,6 +39,7 @@
 - Generic `drop` methods, `var self` methods against `self` trait bounds, nested closure captures in generic structs, and duplicate closure parameters are now rejected.
 - `--emit-ir` writes the optimized IR under `--release-safe`/`--release-fast`, and failed builds no longer create an empty `build/` directory.
 - Unified builtin shadowing, gated `__ZERU_SIMD_BYTES` to std, checked constant/negative array indices at compile time, and aligned `zeru test --release-fast` lowering checks with MIR.
+- A constant reading one element of an array literal skipped the others' effects or crashed on rows written differently, and slices inside tuples compared as equal.
 
 ## 0.5.1 (2026-12-04)
 

@@ -1,0 +1,11 @@
+fn compare() Array<bool, 4> {
+    const a: Array<u8, 2> = [1, 2];
+    const b: Array<u8, 3> = [1, 2, 3];
+    const s1: &[u8] = &a;
+    const s2: &[u8] = b[..];
+    return [(s1, 1) < (s2, 0), (s1, 1) == (s2, 1), (s1, 1) == (s2[..2], 1), (s2, 1) > (s1, 2)];
+}
+const C = compare();
+fn main() {
+    println("{} {}", C, compare());
+}
