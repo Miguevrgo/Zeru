@@ -426,4 +426,19 @@ pub struct HashMap<K: Hash, V> {
             self.place(index);
         }
     }
+
+    // What `==` on two maps uses: the same keys holding equal values, in
+    // whatever order they went in.
+    fn __eq(a: &HashMap<K, V>, b: &HashMap<K, V>) bool {
+        if a.pairs.len() != b.pairs.len() {
+            return false;
+        }
+        for i in 0..a.pairs.len() {
+            const found = b.get(&a.pairs[i].0);
+            if found.is_none() || *found.unwrap() != a.pairs[i].1 {
+                return false;
+            }
+        }
+        return true;
+    }
 }

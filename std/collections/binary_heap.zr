@@ -209,4 +209,16 @@ pub struct BinaryHeap<T: Ord> {
     pub fn clear(var self) {
         self.data.clear();
     }
+
+    // What `==` on two heaps uses: the same kind holding the same values.
+    fn __eq(a: &BinaryHeap<T>, b: &BinaryHeap<T>) bool {
+        if a.min != b.min || a.data.len() != b.data.len() {
+            return false;
+        }
+        var x = a.data.copy();
+        var y = b.data.copy();
+        x.sort();
+        y.sort();
+        return x == y;
+    }
 }

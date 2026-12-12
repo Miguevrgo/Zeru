@@ -1,0 +1,16 @@
+import std.collections.vecdeque::{VecDeque};
+import std.collections.hashmap::{HashMap};
+import std.collections.hashset::{HashSet};
+import std.collections.binary_heap::{BinaryHeap};
+
+fn main() {
+    const m: HashMap<i32, i32> = HashMap.new();
+    const n: HashMap<i32, i32> = HashMap.new();
+    println("{}", m < n);
+    var keys: HashSet<HashMap<i32, i32>> = HashSet.new();
+    const h: BinaryHeap<i32> = BinaryHeap.new();
+    println("{}", h < h.copy());
+    var fs: HashSet<VecDeque<f64>> = HashSet.new();
+    const s: HashSet<i32> = HashSet.new();
+    println("{}", s < s.copy());
+}

@@ -1,0 +1,10 @@
+status: exit 0
+-- stdout
+false true true
+true false
+true false
+true
+false
+true
+true
+true

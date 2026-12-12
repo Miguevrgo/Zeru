@@ -829,6 +829,9 @@ impl<'a> Builder<'a> {
     /// Whether the values at `l` and `r`, of type `ty`, are equal,
     /// short-circuiting on the first differing part or length mismatch.
     fn part_eq(&mut self, l: Place, r: Place, ty: Ty) -> Operand {
+        if let Some(&hook) = self.program.hooks.get(&(ty, "__eq")) {
+            return self.call_by_ref(hook, vec![l, r], ty, Types::BOOL);
+        }
         if ty == Types::STR || ty == Types::STRING {
             let len_l = self.computed(Types::USIZE, Rvalue::Len(l.clone()));
             let len_r = self.computed(Types::USIZE, Rvalue::Len(r.clone()));
@@ -924,6 +927,9 @@ impl<'a> Builder<'a> {
     /// How the parts at `l` and `r`, of type `ty`, order: -1, 0 or 1, or 2
     /// for floats that do not order. Short-circuits on the first differing part.
     fn part_order(&mut self, l: Place, r: Place, ty: Ty) -> Operand {
+        if let Some(&hook) = self.program.hooks.get(&(ty, "__cmp")) {
+            return self.call_by_ref(hook, vec![l, r], ty, Types::I32);
+        }
         if ty == Types::STR || ty == Types::STRING {
             let runtime = &self.program.runtime;
             let (on_str, on_string) = (runtime.str_cmp, runtime.string_cmp);
@@ -1061,6 +1067,9 @@ impl<'a> Builder<'a> {
     /// The bits a hash map hashes for the key at `key`: the key as a `u64`,
     /// or for a tuple, struct, array or Vec the bits of its parts mixed in turn.
     fn hash_bits(&mut self, key: Place, ty: Ty) -> Operand {
+        if let Some(&hook) = self.program.hooks.get(&(ty, "__hash")) {
+            return self.call_by_ref(hook, vec![key], ty, Types::U64);
+        }
         if ty == Types::STR || ty == Types::STRING {
             let runtime = &self.program.runtime;
             let (on_str, on_string) = (runtime.str_hash, runtime.string_hash);
@@ -1155,20 +1164,24 @@ impl<'a> Builder<'a> {
         ty: Ty,
         result: Ty,
     ) -> Operand {
-        let (function, args) = match ty == Types::STR {
-            true => (on_str, places.into_iter().map(Operand::Copy).collect()),
-            false => {
-                let pointer = self.program.types.intern(TyKind::Ref(ty));
-                let args = places
-                    .into_iter()
-                    .map(|place| {
-                        let held = self.held(pointer, Rvalue::AddressOf(place));
-                        Operand::Move(Place::local(held))
-                    })
-                    .collect();
-                (on_string, args)
-            }
-        };
+        if ty != Types::STR {
+            return self.call_by_ref(on_string, places, ty, result);
+        }
+        let args = places.into_iter().map(Operand::Copy).collect();
+        self.call_with(on_str, args, result)
+    }
+
+    /// The result of `function` given a reference to each place, of type `ty`.
+    fn call_by_ref(&mut self, function: FnId, places: Vec<Place>, ty: Ty, result: Ty) -> Operand {
+        let pointer = self.program.types.intern(TyKind::Ref(ty));
+        let args = places
+            .into_iter()
+            .map(|place| Operand::Move(Place::local(self.held(pointer, Rvalue::AddressOf(place)))))
+            .collect();
+        self.call_with(function, args, result)
+    }
+
+    fn call_with(&mut self, function: FnId, args: Vec<Operand>, result: Ty) -> Operand {
         let value = self.temp(result);
         self.then(|target| TerminatorKind::Call {
             function,

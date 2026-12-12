@@ -4,7 +4,7 @@
 
 ### Language
 - Untyped local variables initialized to a number literal (`var n = 0;`, `var f = 0.0;`) take the type of their first constraining use, else `i32` / `f64`.
-- `Array<T, N>` and `Vec<T>` implement `Eq`, `Ord`, and `Hash` when `T` does.
+- `Array<T, N>`, `Vec<T>` and `VecDeque<T>` implement `Eq`, `Ord`, and `Hash` when `T` does; HashMap, HashSet and BinaryHeap compare by their contents with `==`.
 
 ### Std
 - `println` writes stdout in 4 KiB blocks when it is not a terminal; `sort` moves elements around a hole and returns at once on sorted or reversed input.

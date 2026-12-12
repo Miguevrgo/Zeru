@@ -1,0 +1,38 @@
+status: compile error
+-- stderr
+Error: Operator '<' cannot be applied to hashmap::HashMap<i32, i32>
+   ╭─[ tests/ui/collections/containers_without_order_or_hash.zr:9:19 ]
+   │
+ 9 │     println("{}", m < n);
+   │                   ──┬──
+   │                     ╰──── Operator '<' cannot be applied to hashmap::HashMap<i32, i32>
+───╯
+Error: 'HashSet' asks for K: Hash, which hashmap::HashMap<i32, i32> does not satisfy
+    ╭─[ tests/ui/collections/containers_without_order_or_hash.zr:10:5 ]
+    │
+ 10 │     var keys: HashSet<HashMap<i32, i32>> = HashSet.new();
+    │     ──────────────────────────┬──────────────────────────
+    │                               ╰──────────────────────────── 'HashSet' asks for K: Hash, which hashmap::HashMap<i32, i32> does not satisfy
+────╯
+Error: Operator '<' cannot be applied to binary_heap::BinaryHeap<i32>
+    ╭─[ tests/ui/collections/containers_without_order_or_hash.zr:12:19 ]
+    │
+ 12 │     println("{}", h < h.copy());
+    │                   ──────┬─────
+    │                         ╰─────── its field 'min' is bool, which '<' does not apply to
+────╯
+Error: 'HashSet' asks for K: Hash, which vecdeque::VecDeque<f64> does not satisfy
+    ╭─[ tests/ui/collections/containers_without_order_or_hash.zr:13:5 ]
+    │
+ 13 │     var fs: HashSet<VecDeque<f64>> = HashSet.new();
+    │     ───────────────────────┬───────────────────────
+    │                            ╰───────────────────────── 'HashSet' asks for K: Hash, which vecdeque::VecDeque<f64> does not satisfy
+────╯
+Error: Operator '<' cannot be applied to hashset::HashSet<i32>
+    ╭─[ tests/ui/collections/containers_without_order_or_hash.zr:15:19 ]
+    │
+ 15 │     println("{}", s < s.copy());
+    │                   ──────┬─────
+    │                         ╰─────── its field 'members' is hashmap::HashMap<i32, ()>, which '<' does not apply to
+────╯
+[-] Error: aborting due to previous error

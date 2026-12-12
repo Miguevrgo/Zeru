@@ -2344,6 +2344,14 @@ impl Checker<'_> {
     pub(super) fn operator_applies(&mut self, operator: &Token, ty: Ty) -> bool {
         if let Token::Eq | Token::NotEq | Token::Lt | Token::Gt | Token::Leq | Token::Geq = operator
         {
+            let hook = match operator {
+                Token::Eq | Token::NotEq => "__eq",
+                _ => "__cmp",
+            };
+            let meet = &mut |this: &mut Self, arg| this.operator_applies(operator, arg);
+            if let Some(applies) = self.hook(ty, hook, meet) {
+                return applies;
+            }
             if let Some(parts) = self.parts_of(ty) {
                 return parts
                     .into_iter()

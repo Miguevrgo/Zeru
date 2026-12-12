@@ -314,4 +314,43 @@ pub struct VecDeque<T> {
         }
         *dst = out;
     }
+
+    // What `==`, `<` and hashing a VecDeque use: its values in queue order.
+    fn __eq(a: &VecDeque<T>, b: &VecDeque<T>) bool {
+        if a.count != b.count {
+            return false;
+        }
+        for i in 0..a.count {
+            if *a.at(i).unwrap() != *b.at(i).unwrap() {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    fn __cmp(a: &VecDeque<T>, b: &VecDeque<T>) i32 {
+        var i: usize = 0;
+        while i < a.count && i < b.count {
+            const (x, y) = (a.at(i).unwrap(), b.at(i).unwrap());
+            if *x < *y {
+                return -1;
+            }
+            if *y < *x {
+                return 1;
+            }
+            if *x != *y {
+                return 2;
+            }
+            i += 1;
+        }
+        return (a.count > b.count) as i32 - (a.count < b.count) as i32;
+    }
+
+    fn __hash(a: &VecDeque<T>) u64 {
+        var bits = a.count as u64;
+        for i in 0..a.count {
+            bits = (bits *% 1099511628211) ^ __zeru_hash_bits(*a.at(i).unwrap());
+        }
+        return bits;
+    }
 }

@@ -32,6 +32,9 @@ pub struct Program {
     pub structs: HashMap<Ty, StructLayout>,
     pub enums: HashMap<Ty, EnumLayout>,
     pub owning: HashSet<Ty>,
+    /// The `__eq`, `__cmp` and `__hash` a std type compares and hashes by,
+    /// instead of field by field.
+    pub hooks: HashMap<(Ty, &'static str), FnId>,
     pub runtime: Runtime,
     /// The `test("...")` runners, in the order `zeru test` numbers them.
     pub tests: Vec<FnId>,

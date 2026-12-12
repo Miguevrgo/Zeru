@@ -19,10 +19,15 @@ import std.collections.binary_heap::{BinaryHeap};
 All of them also have `new()`, `len()`, `is_empty()` and `clear()`;
 HashMap, HashSet and VecDeque also `with_capacity(n)`, room for `n` values before they grow.
 
+`==` compares what they hold, not how: two maps or sets are equal with the
+same entries in any order, two heaps with the same values and kind. A
+VecDeque also orders and hashes by its values in queue order; the others do
+not order or hash.
+
 ## HashMap and HashSet
 
 Keys must be integers, bools, text (`str` or `String`), enums without data,
-or tuples and structs of those (the `Hash` bound).
+or tuples, structs, arrays, Vecs and VecDeques of those (the `Hash` bound).
 `get` returns a reference to the value, or `None`:
 
 ```zeru

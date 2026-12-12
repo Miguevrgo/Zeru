@@ -132,6 +132,7 @@ pub struct Checker<'a> {
     pending: VecDeque<FnId>,
     functions: Vec<Option<tir::Function>>,
     queued: Vec<Instance>,
+    hooks: HashMap<(Ty, &'static str), FnId>,
     checking: Option<FnId>,
     closures: Vec<ClosureInfo>,
     broken: HashSet<FnId>,
@@ -171,6 +172,7 @@ impl<'a> Checker<'a> {
             pending: VecDeque::new(),
             functions: Vec::new(),
             queued: Vec::new(),
+            hooks: HashMap::new(),
             checking: None,
             closures: Vec::new(),
             broken: HashSet::new(),
@@ -388,6 +390,7 @@ impl<'a> Checker<'a> {
             structs,
             enums,
             owning,
+            hooks: self.hooks,
             runtime: runtime.expect("the prelude declares the runtime"),
             tests,
             warnings: self.warnings,
@@ -1003,6 +1006,9 @@ impl<'a> Checker<'a> {
     /// Whether `ty` can be a hash map key: an integer, a bool, text, a plain
     /// enum, or a tuple, struct, array or Vec of those.
     fn hashes(&mut self, ty: Ty) -> bool {
+        if let Some(applies) = self.hook(ty, "__hash", &mut |this, arg| this.hashes(arg)) {
+            return applies;
+        }
         if let Some(parts) = self.parts_of(ty) {
             return parts.into_iter().all(|part| self.hashes(part));
         }
@@ -1016,6 +1022,35 @@ impl<'a> Checker<'a> {
                     || self.is_enum(ty).is_some_and(|def| !self.enum_has_data(def))
             }
         }
+    }
+
+    /// For a std type with `__eq`, which compares and hashes only through
+    /// `__eq`, `__cmp` and `__hash`: whether it has `hook` and its type
+    /// arguments all `meet` the same need, keeping the hook for MIR. None for
+    /// a type compared field by field.
+    pub(super) fn hook(
+        &mut self,
+        ty: Ty,
+        hook: &'static str,
+        meet: &mut dyn FnMut(&mut Self, Ty) -> bool,
+    ) -> Option<bool> {
+        let TyKind::Adt(def, args) = self.types.kind(ty).clone() else {
+            return None;
+        };
+        if !self.items.is_std(def) || self.items.method(def, "__eq").is_none() {
+            return None;
+        }
+        let Some(method) = self.items.method(def, hook) else {
+            return Some(false);
+        };
+        if !args.iter().all(|&arg| meet(self, arg)) {
+            return Some(false);
+        }
+        if !self.hooks.contains_key(&(ty, hook)) {
+            let id = self.instance(method, args, Span::default());
+            self.hooks.insert((ty, hook), id);
+        }
+        Some(true)
     }
 
     /// Report an argument that does not meet its parameter's bound, once per

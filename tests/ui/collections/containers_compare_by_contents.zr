@@ -1,0 +1,49 @@
+import std.collections.vecdeque::{VecDeque};
+import std.collections.hashmap::{HashMap};
+import std.collections.hashset::{HashSet};
+import std.collections.binary_heap::{BinaryHeap};
+
+fn main() {
+    var a: VecDeque<i32> = VecDeque.new();
+    var b: VecDeque<i32> = VecDeque.new();
+    a.push_back(1);
+    b.push_back(2);
+    println("{} {} {}", a == b, a < b, a != b);
+    var c: VecDeque<i32> = VecDeque.new();
+    c.push_back(5);
+    c.push_front(1);
+    var d: VecDeque<i32> = VecDeque.new();
+    d.push_back(1);
+    d.push_back(5);
+    println("{} {}", c == d, c < d);
+    var seen: HashSet<VecDeque<i32>> = HashSet.new();
+    const _ = seen.insert(c.copy());
+    println("{} {}", seen.contains(&d), seen.contains(&a));
+    var x: HashMap<i32, String> = HashMap.new();
+    var y: HashMap<i32, String> = HashMap.new();
+    x.insert(1, String.from("a"));
+    x.insert(2, String.from("b"));
+    y.insert(2, String.from("b"));
+    y.insert(1, String.from("a"));
+    println("{}", x == y);
+    y.insert(1, String.from("z"));
+    println("{}", x == y);
+    var s: HashSet<i32> = HashSet.new();
+    var t: HashSet<i32> = HashSet.new();
+    for i in 0..5 {
+        const _ = s.insert(i);
+        const _ = t.insert(4 - i);
+    }
+    println("{}", s == t);
+    var h: BinaryHeap<i32> = BinaryHeap.new();
+    var k: BinaryHeap<i32> = BinaryHeap.new();
+    for v in [3, 1, 4, 1, 5] {
+        h.push(v);
+    }
+    for v in [5, 1, 1, 4, 3] {
+        k.push(v);
+    }
+    println("{}", h == k);
+    const f: VecDeque<f64> = VecDeque.new();
+    println("{}", f == f.copy());
+}
