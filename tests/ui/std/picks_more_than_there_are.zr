@@ -1,0 +1,7 @@
+fn main() {
+    const v = Vec[1, 2, 3];
+    println("{} {}", v.combinations(1 << 40).len(), v.permutations(1 << 40).len());
+    for c in v.combinations(1 << 40) {
+        println("{}", c);
+    }
+}

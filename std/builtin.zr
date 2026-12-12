@@ -1713,15 +1713,18 @@ struct ZeruPicks<T> {
     started: bool,
 }
 
+// With no pick at all it starts with no positions, which have no next.
 fn __zeru_picks_new<T>(v: &[T], kind: u8, k: usize) ZeruPicks<T> {
+    const none = k > v.len() && (kind != 1 || v.len() == 0);
+    const size = if none { 0 } else { k };
     var p: ZeruPicks<T> = ZeruPicks {
-        pick: Vec.with_capacity(k),
-        idx: Vec.with_capacity(k),
+        pick: Vec.with_capacity(size),
+        idx: Vec.with_capacity(size),
         used: Vec.new(),
         kind: kind,
-        started: false,
+        started: none,
     };
-    for i in 0..k {
+    for i in 0..size {
         p.idx.push(if kind == 1 { 0 } else { i });
     }
     if kind == 2 {
@@ -1737,9 +1740,6 @@ fn __zeru_picks_next<T>(p: &var ZeruPicks<T>, v: &[T]) bool {
     const k = p.idx.len();
     if !p.started {
         p.started = true;
-        if k > n && (p.kind != 1 || n == 0) {
-            return false;
-        }
         if p.kind == 2 {
             for i in 0..k {
                 p.used[i] = true;

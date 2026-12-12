@@ -421,10 +421,14 @@ fn locate(program: str) String! {
 }
 
 // The NUL-terminated copies of `texts` packed in one String, and the
-// addresses of each, then a null one, as execve takes them.
-fn c_list(texts: &Vec<str>, packed: &var String) Vec<u64> {
+// addresses of each, then a null one, as execve takes them; 22 (EINVAL)
+// when a text holds a NUL, which would end it early.
+fn c_list(texts: &Vec<str>, packed: &var String) Vec<u64>! {
     var starts: Vec<usize> = Vec.new();
     for text in texts {
+        if text.contains("\0") {
+            return Err(EINVAL);
+        }
         starts.push(packed.len());
         packed.extend(text);
         packed.push(0);
@@ -465,8 +469,8 @@ fn spawn(path: str, args: Vec<str>, out: i32, err: i32) i64! {
     }
     var argv_packed = String.new();
     var env_packed = String.new();
-    const argv = c_list(&argv_texts, &var argv_packed);
-    const envp = c_list(&env_texts, &var env_packed);
+    const argv = c_list(&argv_texts, &var argv_packed)!;
+    const envp = c_list(&env_texts, &var env_packed)!;
     const (report, sent) = pipe()!;
     var pid: i64 = 0;
     {
@@ -525,7 +529,8 @@ fn wait(pid: i64) i32! {
 // # Errors
 //
 // The errno of starting it: 2 (ENOENT) when no such program is found, 13
-// (EACCES) when it is not a program that may be run.
+// (EACCES) when it is not a program that may be run, 22 (EINVAL) when an
+// argument holds a NUL.
 //
 // # Examples
 //
@@ -558,7 +563,8 @@ pub struct Output {
 // # Errors
 //
 // The errno of starting it: 2 (ENOENT) when no such program is found, 13
-// (EACCES) when it is not a program that may be run.
+// (EACCES) when it is not a program that may be run, 22 (EINVAL) when an
+// argument holds a NUL.
 //
 // # Examples
 //
@@ -657,7 +663,7 @@ pub fn kill(pid: u32, signal: i32) ! {
 // Returns a random number from the kernel, any of the 2^64 equally likely.
 //
 // The numbers cannot be predicted, so they are right for keys and tokens as
-// well as games.
+// well as games. It panics when the kernel cannot give one.
 //
 // # Examples
 //
@@ -668,8 +674,13 @@ pub fn kill(pid: u32, signal: i32) ! {
 // ```
 pub fn random() u64 {
     var value: u64 = 0;
-    while syscall3(SYS_GETRANDOM, (&value) as i64, 8, 0) != 8 {}
-    return value;
+    while true {
+        const got = syscall3(SYS_GETRANDOM, (&value) as i64, 8, 0);
+        if got == 8 {
+            return value;
+        }
+        assert(got == -EINTR, "os::random: getrandom failed with errno {}", -got);
+    }
 }
 
 // Returns a random number from `first` to `last`, both included, each

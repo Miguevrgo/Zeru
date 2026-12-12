@@ -1,0 +1,6 @@
+import std.os;
+
+fn main() {
+    println("{}", os::run("echo", Vec["ab\0cd"]).unwrap_err() == EINVAL);
+    println("{}", os::output("echo", Vec["ab\0cd"]).unwrap_err() == EINVAL);
+}

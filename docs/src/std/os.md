@@ -60,7 +60,8 @@ println("{}", clock.elapsed() >= 10_000_000); // true
 
 The program is looked up in `PATH` unless the name has a `/`.
 If a candidate lacks execute permission, the search continues. If it finds
-no executable, it reports `EACCES` for the denied candidate.
+no executable, it reports `EACCES` for the denied candidate. An argument
+holding a NUL reports `EINVAL`.
 
 ```zeru
 import std.os;
