@@ -1,0 +1,8 @@
+//@ checked
+fn main() {
+    const v: Vec<i32> = Vec[5, 0];
+    for x in v.map(fn(x) 10 / x) {
+        println("{}", x);
+        break;
+    }
+}

@@ -1369,6 +1369,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let item = self.local_ty(walk.var);
         if maps && walk.unpack.is_some()
             || self.cx.owns_heap(item)
+            || leaves(&mut body.clone())
             || block_effects(self.cx, &mut body.clone(), &read)
         {
             return None;
@@ -1388,14 +1389,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }))
     }
 
-    /// `chain.sum()`, `product()`, `min()`, `max()`, `len()`, `any(f)` or
-    /// `all(f)`, `chain` some `map` and `filter` calls on a list, as one loop
-    /// over that list with no Vec made.
+    /// `chain.sum()`, `product()`, `min()`, `max()` or `len()`, `chain` some
+    /// `map` and `filter` calls on a list, as one loop over that list with no
+    /// Vec made. `any` and `all` stay eager: stopping at the answer would skip
+    /// the panics the steps give on the elements after it.
     pub(super) fn fuse_consumer(&mut self, call: &Expr) -> Option<Expr> {
         let (name, args) = match &call.kind {
             ExprKind::Builtin(Builtin::Len, args) => ("len", args),
             ExprKind::Call(id, args) => {
-                let name = ["sum", "product", "min", "max", "any", "all"]
+                let name = ["sum", "product", "min", "max"]
                     .into_iter()
                     .find(|name| self.calls(*id, name))?;
                 (name, args)
@@ -1409,7 +1411,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
         };
         let float = self.cx.types.is_float(number);
         let init = match name {
-            "any" | "all" => ExprKind::Bool(name == "all"),
             _ if !self.cx.types.is_number(number) => return None,
             "min" | "max" => ExprKind::None,
             "product" if float => ExprKind::Float(1.0),
@@ -1417,13 +1418,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             _ if float => ExprKind::Float(0.0),
             _ => ExprKind::Int(0),
         };
-        let [receiver, test @ ..] = &args[..] else {
-            return None;
-        };
-        let (list, mut steps, _) = self.chain(temp_vec(receiver)?)?;
-        if let [test] = test {
-            steps.push(self.step(test, true, &mut Vec::new())?);
-        }
+        let (list, steps, _) = self.chain(temp_vec(args.first()?)?)?;
         let init = self.mk(init, ty, span);
         let total = self.declare("", ty, true, false, span);
         let stmt = |kind| Stmt { kind, span };
@@ -1440,7 +1435,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     fn consume_item(&mut self, name: &str, total: LocalId, item: LocalId, span: Span) -> StmtKind {
         let (ty, value) = (self.local_ty(total), self.read_local(item, span));
         let place = Place::Local(total);
-        let (cond, set, leave) = match name {
+        let (cond, set) = match name {
             "sum" | "product" | "len" => {
                 let (op, value) = match name {
                     "sum" => (BinOp::Add, value),
@@ -1450,11 +1445,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 let value = Box::new(value);
                 let add = ExprKind::CompoundAssign { place, op, value };
                 return StmtKind::Expr(self.mk(add, Types::VOID, span));
-            }
-            "any" | "all" => {
-                let want = self.mk(ExprKind::Bool(name == "any"), ty, span);
-                let cond = ExprKind::Binary(BinOp::Eq, Box::new(value), Box::new(want.clone()));
-                (cond, want, true)
             }
             _ => {
                 let best = self.read_local(total, span);
@@ -1466,7 +1456,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 let [none, better] =
                     [none, better].map(|kind| Box::new(self.mk(kind, Types::BOOL, span)));
                 let some = self.mk(ExprKind::Some(Box::new(value)), ty, span);
-                (ExprKind::Or(none, better), some, false)
+                (ExprKind::Or(none, better), some)
             }
         };
         let set = ExprKind::Assign {
@@ -1474,11 +1464,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
             value: Box::new(set),
             drop_old: false,
         };
-        let mut then = vec![StmtKind::Expr(self.mk(set, Types::VOID, span))];
-        if leave {
-            then.push(StmtKind::Break);
-        }
-        let stmts = then.into_iter().map(|kind| Stmt { kind, span }).collect();
+        let stmts = vec![Stmt {
+            kind: StmtKind::Expr(self.mk(set, Types::VOID, span)),
+            span,
+        }];
         let cond = self.mk(cond, Types::BOOL, span);
         StmtKind::If {
             cond,
@@ -2057,6 +2046,36 @@ fn reads(expr: &mut Expr) -> Vec<LocalId> {
     found
 }
 
+/// Whether `block` can leave the loop it is the body of before the end:
+/// a `break`, a `return`, or a `?` or `!` that returns.
+fn leaves(block: &mut Block) -> bool {
+    let mut found = block.stmts.iter_mut().any(|stmt| match &mut stmt.kind {
+        StmtKind::Return(_) | StmtKind::Break => true,
+        StmtKind::If {
+            then, otherwise, ..
+        } => leaves(then) || otherwise.as_mut().is_some_and(leaves),
+        StmtKind::While { body, .. }
+        | StmtKind::ForRange { body, .. }
+        | StmtKind::ForEach { body, .. }
+        | StmtKind::Block(body) => leaves(body),
+        _ => false,
+    });
+    block.for_each_expr(&mut |expr| found |= returns(expr));
+    found
+}
+
+fn returns(expr: &mut Expr) -> bool {
+    match &mut expr.kind {
+        ExprKind::Try(_) => true,
+        ExprKind::Block(block) => leaves(block),
+        _ => {
+            let mut found = false;
+            expr.for_each_child(&mut |child| found |= returns(child));
+            found
+        }
+    }
+}
+
 /// When `watched` is non-empty, whether `expr` writes or mutably borrows any
 /// local in `watched` (or writes through a pointer). When `watched` is empty,
 /// whether `expr` performs any side effect or write at all.
@@ -2066,10 +2085,20 @@ fn effects(cx: &Checker, expr: &mut Expr, watched: &[LocalId]) -> bool {
         None => true,
     };
     let own = match &expr.kind {
-        ExprKind::Call(..)
-        | ExprKind::Print { .. }
-        | ExprKind::Assert { .. }
-        | ExprKind::Asm(_) => watched.is_empty(),
+        ExprKind::Call(_, args) => {
+            let writes = |ty: Ty| {
+                matches!(
+                    cx.types.kind(ty),
+                    TyKind::Ptr(_) | TyKind::RefMut(_) | TyKind::SliceMut(_)
+                )
+            };
+            watched.is_empty()
+                || args
+                    .iter()
+                    .any(|arg| writes(arg.ty) || super::closure::holds(&cx.types, arg.ty, &writes))
+        }
+        ExprKind::Print { .. } | ExprKind::Assert { .. } => watched.is_empty(),
+        ExprKind::Asm(_) => true,
         ExprKind::Builtin(builtin, _) => {
             watched.is_empty()
                 && !matches!(

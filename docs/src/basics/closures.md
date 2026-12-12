@@ -76,12 +76,12 @@ println("{}", v); // [5, 4, 3, 1, 1]
 
 `map` gives a new Vec of what the closure returns for each element, and
 `filter` a new Vec with a copy of each element the closure accepts. A chain
-of them that ends in `sum`, `product`, `len`, `any`, `all`, or on numbers
-`min` and `max`, makes no Vec when its closures only read and `map` gives
-values that own no memory: each element goes through every step in turn, as
-in `v.map(fn(x) x * 3).filter(fn(x) x % 2 == 0).sum()`. Nor does a chain a
+of them that ends in `sum`, `product`, `len`, or on numbers `min` and
+`max`, makes no Vec when its closures only read and `map` gives values that
+own no memory: each element goes through every step in turn, as in
+`v.map(fn(x) x * 3).filter(fn(x) x % 2 == 0).sum()`. Nor does a chain a
 `for` walks, when its elements own no memory and the loop changes nothing
-the chain reads.
+the chain reads and runs to its end.
 `any` says whether it accepts some element, `all` whether it accepts every
 one. `sort_by` puts the Vec in the order the closure gives: true when its
 first element goes before its second. `sort_by_key` sorts by what the

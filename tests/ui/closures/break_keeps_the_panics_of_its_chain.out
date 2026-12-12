@@ -1,0 +1,3 @@
+status: signal 6
+-- stderr
+panic at tests/ui/closures/break_keeps_the_panics_of_its_chain.zr:4:26: division by zero, or MIN / -1

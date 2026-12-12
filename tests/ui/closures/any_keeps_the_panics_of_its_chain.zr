@@ -1,0 +1,5 @@
+//@ checked
+fn main() {
+    const v: Vec<i32?> = Vec[1, None];
+    println("{}", v.map(fn(x) x.unwrap()).any(fn(x) x > 0));
+}
