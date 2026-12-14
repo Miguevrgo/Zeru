@@ -140,6 +140,6 @@ CI step.
 ## Editors
 
 The [zeru-editors](https://github.com/Miguevrgo/zeru-editors) repository
-has highlighting for Neovim, Vim, Emacs, Kakoune and VS Code, and a language server
-for Neovim, Emacs and Kakoune: errors as you type, documentation on hover, go to
+has highlighting for Neovim, Vim, Emacs, Kakoune, VS Code and Helix, and a language
+server for all of them but Vim: errors as you type, documentation on hover, go to
 definition, references, rename and completion.

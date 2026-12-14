@@ -45,14 +45,18 @@ repository's standard library. Set `ZERU_STD_PATH` to use another one.
 ## Editor Support
 
 Neovim gets a plugin with a language server: errors as you type and on save,
-hover with documentation, go to definition, references, rename, completion and
-highlighting. With [lazy.nvim](https://github.com/folke/lazy.nvim):
+hover with documentation, go to definition, references and rename across the
+project, completion ranked by the expected type, inferred types, code actions
+and Tree-sitter highlighting. With [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
-{ "Miguevrgo/zeru-editors", lazy = false, build = "cargo build --release --manifest-path server/Cargo.toml" }
+{ "Miguevrgo/zeru-editors", lazy = false }
 ```
 
-Emacs (eglot) and Kakoune (kakoune-lsp) get highlighting and the same language
-server; Vim and VS Code get highlighting. Setup for every editor:
+On first use it downloads and verifies a prebuilt server and grammar for Linux
+or macOS (x64 or ARM64): no Rust or Node needed.
+
+Emacs (eglot), Kakoune (kakoune-lsp), VS Code and Helix get the same language
+server; Vim gets highlighting. Setup for every editor:
 
 [github.com/Miguevrgo/zeru-editors](https://github.com/Miguevrgo/zeru-editors)

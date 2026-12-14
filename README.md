@@ -103,14 +103,15 @@ To collaborate, you can fork the project, create a branch for the feature/improv
 
 ## 🎨 Editor Support
 
-**Neovim** gets a plugin with a language server: errors as you type and on save, hover with documentation, go to definition, references, rename, completion and highlighting. With [lazy.nvim](https://github.com/folke/lazy.nvim):
+**Neovim** gets a plugin with a language server: errors as you type and on save, hover with documentation, go to definition, references and rename across the project, completion ranked by the expected type, inferred types, code actions and Tree-sitter highlighting. With [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
-{ "Miguevrgo/zeru-editors", lazy = false, build = "cargo build --release --manifest-path server/Cargo.toml" }
+{ "Miguevrgo/zeru-editors", lazy = false }
 ```
 
-Emacs gets highlighting, indentation and the same language server through eglot, and
-Kakoune through kakoune-lsp; Vim and VS Code get highlighting. Setup for every editor:
+On first use it downloads and verifies a prebuilt server and grammar for Linux or macOS (x64 or ARM64): no Rust or Node needed.
+
+Emacs (eglot), Kakoune (kakoune-lsp), VS Code and Helix get the same language server; Vim gets highlighting. Setup for every editor:
 
 👉 **<https://github.com/Miguevrgo/zeru-editors>**
 
