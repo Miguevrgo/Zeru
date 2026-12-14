@@ -37,6 +37,7 @@ MODULES = [
     "simd",
     "collections/hashmap",
     "collections/hashset",
+    "collections/bitset",
     "collections/vecdeque",
     "collections/binary_heap",
 ]
