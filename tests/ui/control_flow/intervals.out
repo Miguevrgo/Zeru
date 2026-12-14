@@ -1,0 +1,25 @@
+status: exit 0
+-- warnings
+Warning: This condition is always false
+   ╭─[ tests/ui/control_flow/intervals.zr:2:8 ]
+   │
+ 2 │     if x > 10 && x < 5 {
+   │        ───────┬───────
+   │               ╰───────── This condition is always false
+───╯
+Warning: This condition is always false
+   ╭─[ tests/ui/control_flow/intervals.zr:8:8 ]
+   │
+ 8 │     if x == 3 {
+   │        ───┬──
+   │           ╰──── This condition is always false
+───╯
+Warning: This default arm is never reached
+    ╭─[ tests/ui/control_flow/intervals.zr:14:9 ]
+    │
+ 14 │         default => println("redundant"),
+    │         ───┬───
+    │            ╰───── This default arm is never reached
+────╯
+-- stdout
+yes

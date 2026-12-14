@@ -1,0 +1,7 @@
+fn main() {
+    const x: u8 = 5;
+    match x {
+        n if n < 5 => println("low"),
+        n if n > 5 => println("high"),
+    }
+}

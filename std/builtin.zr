@@ -983,6 +983,24 @@ fn __zeru_str_split(s: str, sep: str) Vec<str> {
     return parts;
 }
 
+fn __zeru_str_to_lowercase(s: str) String {
+    return __zeru_ascii_case(s, 'A');
+}
+
+fn __zeru_str_to_uppercase(s: str) String {
+    return __zeru_ascii_case(s, 'a');
+}
+
+fn __zeru_ascii_case(s: str, first: u8) String {
+    var text = String.from(s);
+    for i in 0..text.len() {
+        if text[i] -% first < 26 {
+            text[i] = text[i] ^ 32;
+        }
+    }
+    return text;
+}
+
 // `s.find(t)`: where `t` first starts in `s`, or None.
 fn __zeru_str_find(s: str, t: str) usize? {
     if t.len() > s.len() {
@@ -1924,6 +1942,23 @@ fn __zeru_str_hash(text: str) u64 {
 
 fn __zeru_string_hash(text: &String) u64 {
     return __zeru_str_hash(*text);
+}
+
+fn __zeru_vec_binary_search<T: Ord>(v: &[T], value: T) usize? {
+    var low: usize = 0;
+    var high = v.len();
+    while low < high {
+        const mid = low + (high - low) / 2;
+        if v[mid] < value {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    if low < v.len() && v[low] == value {
+        return low;
+    }
+    return None;
 }
 
 // `v.contains(value)`: whether an element equals `value`.

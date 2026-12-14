@@ -1369,6 +1369,32 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         let (mut l, mut r) = self.operands(left, right, hint);
+        if matches!(operator, Token::BitAnd | Token::BitOr | Token::BitXor)
+            && l.ty == r.ty
+            && let Some(def) = self.cx.is_struct(l.ty)
+            && self.cx.items.is_std(def)
+            && self.cx.items.item(def).name == "bitset::BitSet"
+            && let Some(method) = self.cx.items.method(def, "__combine")
+        {
+            let ty = l.ty;
+            let id = self.cx.instance(method, Vec::new(), span);
+            let mut borrow = |value: Expr| {
+                let at = value.span;
+                let place = match value.kind {
+                    ExprKind::Read(place) => place,
+                    _ => Place::Temp(Box::new(value)),
+                };
+                self.address(place, ty, false, at)
+            };
+            let (a, b) = (borrow(l), borrow(r));
+            let op = match operator {
+                Token::BitAnd => 0,
+                Token::BitOr => 1,
+                _ => 2,
+            };
+            let op = self.mk(ExprKind::Int(op), Types::U8, span);
+            return self.mk(ExprKind::Call(id, vec![a, b, op]), ty, span);
+        }
         let types = &self.cx.types;
         if matches!(operator, Token::Eq | Token::NotEq)
             && !types.is_error(l.ty)

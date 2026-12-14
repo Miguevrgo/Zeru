@@ -146,6 +146,215 @@ pub fn sqrt<T: Float>(x: T) T {
     return __zeru_sqrt(x);
 }
 
+// Returns the natural logarithm of `x`.
+//
+// # Examples
+//
+// ```zeru
+// import std.math;
+//
+// println("{}", math::ln(1.0)); // 0.0
+// ```
+pub fn ln<T: Float>(x: T) T {
+    return natural_log(x as f64) as T;
+}
+
+// Returns the logarithm of `x` to the given positive base other than one.
+//
+// # Examples
+//
+// ```zeru
+// import std.math;
+//
+// println("{}", math::log(8.0, 2.0)); // 3.0
+// ```
+pub fn log<T: Float>(x: T, base: T) T {
+    if base <= 0.0 || base == 1.0 || base - base != 0.0 {
+        return (0.0 / 0.0) as T;
+    }
+    return (natural_log(x as f64) / natural_log(base as f64)) as T;
+}
+
+// Returns the sine of `x` radians.
+//
+// # Examples
+//
+// ```zeru
+// import std.math;
+//
+// println("{}", math::sin(0.0)); // 0.0
+// ```
+pub fn sin<T: Float>(x: T) T {
+    const (s, _) = sin_cos(x as f64);
+    return s as T;
+}
+
+// Returns the cosine of `x` radians.
+//
+// # Examples
+//
+// ```zeru
+// import std.math;
+//
+// println("{}", math::cos(0.0)); // 1.0
+// ```
+pub fn cos<T: Float>(x: T) T {
+    const (_, c) = sin_cos(x as f64);
+    return c as T;
+}
+
+// Returns the tangent of `x` radians.
+//
+// # Examples
+//
+// ```zeru
+// import std.math;
+//
+// println("{}", math::tan(0.0)); // 0.0
+// ```
+pub fn tan<T: Float>(x: T) T {
+    const (s, c) = sin_cos(x as f64);
+    return (s / c) as T;
+}
+
+fn natural_log(x: f64) f64 {
+    if x == 0.0 {
+        return -1.0 / 0.0;
+    }
+    if x < 0.0 {
+        return 0.0 / 0.0;
+    }
+    if x - x != 0.0 {
+        return x;
+    }
+    var value = x;
+    var exponent: i32 = -1023;
+    if value < 2.2250738585072014e-308 {
+        value *= 18014398509481984.0;
+        exponent -= 54;
+    }
+    const bits = *((&value) as *u64);
+    exponent += (bits >> 52) as i32;
+    const mantissa = (bits & 0x000fffffffffffff) | 0x3ff0000000000000;
+    var m = *((&mantissa) as *f64);
+    if m > 1.4142135623730951 {
+        m *= 0.5;
+        exponent += 1;
+    }
+    // ln(m) = 2 atanh(z), with |z| below 0.172.
+    const z = (m - 1.0) / (m + 1.0);
+    const t = z * z;
+    var series = 1.0 / 21.0;
+    for i in 0..9 {
+        series = 1.0 / (19 - 2 * i) as f64 + t * series;
+    }
+    return exponent as f64 * 0.6931471805599453 + 2.0 * z * (1.0 + t * series);
+}
+
+fn sin_cos(x: f64) (f64, f64) {
+    if x - x != 0.0 {
+        return (x - x, x - x);
+    }
+    if x == 0.0 {
+        return (x, 1.0);
+    }
+    const (q, r) = reduce_angle(abs(x));
+    const t = -r * r;
+    const sine: Array<f64, 8> = [
+        2.8114572543455206e-15,
+        7.647163731819816e-13,
+        1.6059043836821613e-10,
+        2.505210838544172e-08,
+        2.7557319223985893e-06,
+        0.0001984126984126984,
+        0.008333333333333333,
+        0.16666666666666666,
+    ];
+    const cosine: Array<f64, 8> = [
+        4.779477332387385e-14,
+        1.1470745597729725e-11,
+        2.08767569878681e-09,
+        2.755731922398589e-07,
+        2.48015873015873e-05,
+        0.001388888888888889,
+        0.041666666666666664,
+        0.5,
+    ];
+    var s = 0.0;
+    var c = 0.0;
+    for i in 0..8 {
+        s = sine[i] + t * s;
+        c = cosine[i] + t * c;
+    }
+    s = r * (1.0 + t * s);
+    c = 1.0 + t * c;
+    if (q & 1) != 0 {
+        const old = s;
+        s = c;
+        c = -old;
+    }
+    if (q & 2) != 0 {
+        s = -s;
+        c = -c;
+    }
+    if x < 0.0 {
+        s = -s;
+    }
+    return (s, c);
+}
+
+// Nearest quadrant and remainder in [-PI/4, PI/4].
+fn reduce_angle(x: f64) (u64, f64) {
+    if x < 262144.0 {
+        const n = (x * (2.0 / PI) + 0.5) as u64;
+        const k = n as f64;
+        const r = x - k * 1.5707963267341256;
+        return (n, (r - k * 6.077100506303966e-11) - k * 2.0222662487959506e-21);
+    }
+    // Multiply the significand by the relevant bytes of 2/PI. Keep the
+    // quadrant and 128 fractional bits, with seven extra bytes for carry.
+    const digits: Array<u8, 153> = [
+        0, 0, 0, 0, 0, 0, 0, 0, 162, 249, 131, 110, 78, 68, 21, 41,
+        252, 39, 87, 209, 245, 52, 221, 192, 219, 98, 149, 153, 60, 67, 144, 65,
+        254, 81, 99, 171, 222, 187, 197, 97, 183, 36, 110, 58, 66, 77, 210, 224,
+        6, 73, 46, 234, 9, 209, 146, 28, 254, 29, 235, 28, 177, 41, 167, 62,
+        232, 130, 53, 245, 46, 187, 68, 132, 233, 156, 112, 38, 180, 95, 126, 65,
+        57, 145, 214, 57, 131, 83, 57, 244, 156, 132, 95, 139, 189, 249, 40, 59,
+        31, 248, 151, 255, 222, 5, 152, 15, 239, 47, 17, 139, 90, 10, 109, 31,
+        109, 54, 126, 207, 39, 203, 9, 183, 79, 70, 63, 102, 158, 95, 234, 45,
+        117, 39, 186, 199, 235, 229, 241, 123, 61, 7, 57, 247, 138, 82, 146, 234,
+        107, 251, 95, 177, 31, 141, 93, 8, 86,
+    ];
+    const bits = *((&x) as *u64);
+    const m = (bits & 0x000fffffffffffff) | (1 << 52);
+    const offset = (bits >> 52) - 1023 + 4;
+    const start = (offset / 8) as usize;
+    const shift = 8 - offset % 8;
+    var carry: u64 = 0;
+    var hi: u64 = 0;
+    var lo: u64 = 0;
+    for i in 0..24 {
+        const at = start + 23 - i;
+        const pair = (digits[at] as u64 << 8) | digits[at + 1] as u64;
+        carry += m * ((pair >> shift) & 255);
+        if i >= 7 && i < 15 {
+            lo = (lo >> 8) | (carry << 56);
+        } else if i >= 15 && i < 23 {
+            hi = (hi >> 8) | (carry << 56);
+        }
+        if i < 23 {
+            carry >>= 8;
+        }
+    }
+    const scale = 5.421010862427522e-20;
+    var fraction = hi as f64 + lo as f64 * scale;
+    if hi >> 63 != 0 {
+        carry += 1;
+        fraction = -((!hi) as f64 + ((!lo) as f64 + 1.0) * scale);
+    }
+    return (carry, fraction * scale * (PI / 2.0));
+}
+
 // Returns whether `n` is a power of two: 1, 2, 4, 8 and so on.
 //
 // # Examples

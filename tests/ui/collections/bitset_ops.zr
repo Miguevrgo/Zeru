@@ -1,0 +1,14 @@
+import std.collections.bitset::{BitSet};
+
+fn main() {
+    var a = BitSet.new(64);
+    var b = BitSet.new(129);
+    var _ = a.insert(63);
+    var _ = b.insert(63);
+    var _ = b.insert(128);
+    var common = a & b;
+    println("{} {}", common.len(), common.insert(128));
+    println("{} {}", (b | a).len(), (a ^ b).contains(128));
+    println("{} {} {}", ((a | b) ^ b).len(), a.len(), b.len());
+    println("{}", (BitSet.new(0) | b).len());
+}

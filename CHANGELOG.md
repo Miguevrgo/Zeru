@@ -3,10 +3,14 @@
 ## Unreleased
 
 ### Language
+- Fuse eligible loops with `break`, check integer guards and warn on impossible branches.
 - Untyped local variables initialized to a number literal (`var n = 0;`, `var f = 0.0;`) take the type of their first constraining use, else `i32` / `f64`.
 - `Array<T, N>`, `Vec<T>` and `VecDeque<T>` implement `Eq`, `Ord`, and `Hash` when `T` does; HashMap, HashSet and BinaryHeap compare by their contents with `==`.
 
 ### Std
+- `BitSet` supports `&`, `|` and `^` across different sizes.
+- `Vec.remove` and `String.remove` now fill the gap with the last element in O(1), changing order.
+- ASCII case conversion, `binary_search`, `BitSet`, `ln`, `log`, `sin`, `cos` and `tan`.
 - `println` writes stdout in 4 KiB blocks when it is not a terminal; `sort` moves elements around a hole and returns at once on sorted or reversed input.
 - `combinations(k)`, `combinations_with_replacement(k)` and `permutations(k)` on Vecs, arrays and slices.
 - HashSet `entries()` copies the members into a Vec.

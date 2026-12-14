@@ -10,6 +10,7 @@ mod consts;
 mod eval;
 mod expr;
 mod infer;
+mod interval;
 mod pattern;
 mod simd;
 pub(crate) mod suggest;

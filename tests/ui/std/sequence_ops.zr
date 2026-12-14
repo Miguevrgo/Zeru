@@ -1,0 +1,20 @@
+import std.collections.bitset::{BitSet};
+
+fn main() {
+    var bits = BitSet.new(65);
+    for i in [0, 63, 64, 65, 64] {
+        println("{} {}", bits.insert(i as usize), bits.len());
+    }
+    println("{} {} {}", bits.remove(63), bits.contains(64), bits.contains(0));
+    bits.clear();
+    println("{} {}", bits.is_empty(), bits.contains(64));
+    const a = [1, 2, 2, 4];
+    println("{} {}", a.binary_search(2).unwrap(), a[2..].binary_search(2).unwrap());
+    const v: Vec<i32> = Vec.new();
+    println("{} {}", v.binary_search(1).is_none(), a.binary_search(5).is_none());
+    const s = String.from("aZ-ñ");
+    println("{} {} {}", s.to_lowercase(), "aZ-ñ".to_uppercase(), s);
+    var t = String.from("abcd");
+    println("{}", t.remove(0));
+    println("{}", t);
+}

@@ -1,0 +1,11 @@
+import std.math;
+
+fn main() {
+    println("{} {}", math::ln(1.0), math::log(8.0 as f32, 2.0));
+    const bad = math::log(2.0, 1.0);
+    println("{} {}", bad != bad, math::ln(0.0));
+    println("{}", math::abs(math::sin(1e300) + 0.8178819121159085) < 1e-15);
+    println("{}", math::abs(math::cos(math::PI) + 1.0) < 1e-15);
+    println("{}", math::abs(math::tan(-math::PI / 4.0) + 1.0) < 1e-15);
+    println("{}", math::abs(math::ln(5e-324) + 744.4400719213812) < 1e-12);
+}

@@ -227,3 +227,22 @@ fn main() {
     println("{} {} {}", command("go"), command("stop"), command("jump")); // 1 2 -1
 }
 ```
+
+### Integer guards
+
+Comparisons of a bound integer with a literal can cover an entire range.
+The compiler also recognises intersections written with `&&`. Other guards,
+such as function calls, still need a fallback.
+
+```zeru
+const x = -3;
+const sign = match x {
+    n if n < 0 => -1,
+    n if n >= 0 => 1,
+};
+println("{}", sign); // -1
+```
+
+Zeru warns about redundant default arms and impossible integer conditions.
+For an immutable local it remembers the range inside a branch and after an
+early return.

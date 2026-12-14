@@ -81,7 +81,7 @@ of them that ends in `sum`, `product`, `len`, or on numbers `min` and
 own no memory: each element goes through every step in turn, as in
 `v.map(fn(x) x * 3).filter(fn(x) x % 2 == 0).sum()`. Nor does a chain a
 `for` walks, when its elements own no memory, its closures cannot panic,
-and the loop body only reads, prints, uses `continue` and sets its own
+and the loop body only reads, prints, uses `break` or `continue` and sets its own
 locals the chain does not read, with no calls and nothing to drop.
 `any` says whether it accepts some element, `all` whether it accepts every
 one. `sort_by` puts the Vec in the order the closure gives: true when its

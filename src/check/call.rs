@@ -38,6 +38,8 @@ const STR_METHODS: &[&str] = &[
     "find",
     "lines",
     "trim",
+    "to_lowercase",
+    "to_uppercase",
     "starts_with",
     "ends_with",
     "parse",
@@ -51,6 +53,7 @@ const VEC_STD_METHODS: &[&str] = &["dedup", "extend"];
 /// a Vec reaches them through a slice of all of it.
 const SLICE_METHODS: &[&str] = &[
     "contains",
+    "binary_search",
     "sum",
     "product",
     "min",

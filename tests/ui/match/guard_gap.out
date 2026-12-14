@@ -1,0 +1,13 @@
+status: compile error
+-- stderr
+Error: This match does not cover 5
+   ╭─[ tests/ui/match/guard_gap.zr:3:5 ]
+   │
+ 3 │     match x {
+   │     ────┬────
+   │         ╰────── This match does not cover 5
+   │
+   │ Help: add an arm for each, or a default arm
+   │           default => {}
+───╯
+[-] Error: aborting due to previous error

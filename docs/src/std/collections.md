@@ -7,6 +7,7 @@ import std.collections.hashmap::{HashMap};
 import std.collections.hashset::{HashSet};
 import std.collections.vecdeque::{VecDeque};
 import std.collections.binary_heap::{BinaryHeap};
+import std.collections.bitset::{BitSet};
 ```
 
 | Type | Holds | Main methods |
@@ -160,4 +161,37 @@ queue.push((7, "far"));
 queue.push((2, "near"));
 const (distance, place) = queue.pop().unwrap();
 println("{} {}", distance, place); // 2 near
+```
+
+## BitSet
+
+`BitSet.new(n)` stores membership for indices in `0..n` using one bit per
+index, rounded up to whole 64-bit words. `len()` counts members.
+`insert`, `remove` and `contains` return false outside the range.
+
+```zeru
+import std.collections.bitset::{BitSet};
+
+var seen = BitSet.new(65);
+println("{}", seen.insert(64)); // true
+println("{}", seen.insert(64)); // false
+println("{} {}", seen.contains(64), seen.len()); // true 1
+println("{}", seen.remove(64)); // true
+seen.clear();
+println("{}", seen.is_empty()); // true
+```
+
+Use `&` for intersection, `|` for union and `^` for symmetric difference.
+Each operator borrows both sets and returns a new set with the larger
+limit. Missing bits count as zero.
+
+```zeru
+import std.collections.bitset::{BitSet};
+
+var a = BitSet.new(64);
+var b = BitSet.new(129);
+var _ = a.insert(63);
+var _ = b.insert(63);
+var _ = b.insert(128);
+println("{} {} {}", (a & b).len(), (a | b).len(), (a ^ b).len()); // 1 2 1
 ```

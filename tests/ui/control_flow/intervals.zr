@@ -1,0 +1,20 @@
+fn check(x: u8) {
+    if x > 10 && x < 5 {
+        println("impossible");
+    }
+    if x < 5 {
+        return;
+    }
+    if x == 3 {
+        println("unreachable");
+    }
+    match x == 8 {
+        true => println("yes"),
+        false => println("no"),
+        default => println("redundant"),
+    }
+}
+
+fn main() {
+    check(8);
+}

@@ -1,0 +1,158 @@
+// A set of indices in 0..n, stored in 64-bit words.
+// Out-of-range indices return false and leave the set unchanged.
+// `&`, `|` and `^` return the intersection, union and symmetric difference.
+// The result has the larger limit. Missing bits are zero.
+//
+// # Examples
+//
+// ```zeru
+// import std.collections.bitset::{BitSet};
+//
+// var a = BitSet.new(10);
+// var b = BitSet.new(100);
+// var _ = a.insert(3);
+// var _ = b.insert(3);
+// var _ = b.insert(90);
+// println("{} {} {}", (a & b).len(), (a | b).len(), (a ^ b).len()); // 1 2 1
+// ```
+pub struct BitSet {
+    words: Vec<u64>,
+    limit: usize,
+    count: usize,
+
+    // Returns an empty set for indices below `n`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.bitset::{BitSet};
+    //
+    // const bits = BitSet.new(65);
+    // println("{}", bits.is_empty()); // true
+    // ```
+    pub fn new(n: usize) BitSet {
+        const size = n / 64 + ((n % 64 != 0) as usize);
+        return BitSet { words: Vec[0; size], limit: n, count: 0 };
+    }
+
+    // Returns whether the set contains `i`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.bitset::{BitSet};
+    //
+    // var bits = BitSet.new(65);
+    // var _ = bits.insert(64);
+    // println("{} {}", bits.contains(64), bits.contains(65)); // true false
+    // ```
+    pub fn contains(self, i: usize) bool {
+        return i < self.limit && (self.words[i / 64] & (1 << (i % 64) as u64)) != 0;
+    }
+
+    // Adds `i`, returning true only if it was added.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.bitset::{BitSet};
+    //
+    // var bits = BitSet.new(65);
+    // println("{}", bits.insert(64)); // true
+    // println("{}", bits.insert(64)); // false
+    // ```
+    pub fn insert(var self, i: usize) bool {
+        if i >= self.limit || self.contains(i) {
+            return false;
+        }
+        self.words[i / 64] |= 1 << (i % 64) as u64;
+        self.count += 1;
+        return true;
+    }
+
+    // Removes `i`, returning true only if it was present.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.bitset::{BitSet};
+    //
+    // var bits = BitSet.new(65);
+    // var _ = bits.insert(64);
+    // println("{}", bits.remove(64)); // true
+    // ```
+    pub fn remove(var self, i: usize) bool {
+        if !self.contains(i) {
+            return false;
+        }
+        self.words[i / 64] &= !(1 << (i % 64) as u64);
+        self.count -= 1;
+        return true;
+    }
+
+    // Removes every member, keeping the storage.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.bitset::{BitSet};
+    //
+    // var bits = BitSet.new(65);
+    // var _ = bits.insert(64);
+    // bits.clear();
+    // println("{}", bits.len()); // 0
+    // ```
+    pub fn clear(var self) {
+        for i in 0..self.words.len() {
+            self.words[i] = 0;
+        }
+        self.count = 0;
+    }
+
+    // Returns how many indices are present.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.bitset::{BitSet};
+    //
+    // var bits = BitSet.new(65);
+    // var _ = bits.insert(64);
+    // println("{}", bits.len()); // 1
+    // ```
+    pub fn len(self) usize {
+        return self.count;
+    }
+
+    // Returns whether the set has no members.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // import std.collections.bitset::{BitSet};
+    //
+    // var bits = BitSet.new(65);
+    // var _ = bits.insert(64);
+    // println("{}", bits.is_empty()); // false
+    // ```
+    pub fn is_empty(self) bool {
+        return self.count == 0;
+    }
+
+    fn __combine(a: &BitSet, b: &BitSet, op: u8) BitSet {
+        const limit = if a.limit > b.limit { a.limit } else { b.limit };
+        var result = BitSet.new(limit);
+        for i in 0..result.words.len() {
+            const x: u64 = if i < a.words.len() { a.words[i] } else { 0 };
+            const y: u64 = if i < b.words.len() { b.words[i] } else { 0 };
+            const word = match op {
+                0 => x & y,
+                1 => x | y,
+                default => x ^ y,
+            };
+            result.words[i] = word;
+            result.count += word.count_ones() as usize;
+        }
+        return result;
+    }
+}

@@ -39,6 +39,7 @@ The methods:
 |---|---|
 | `len()` | the length in bytes |
 | `is_empty()` | whether it has no bytes |
+| `to_lowercase()`, `to_uppercase()` | a new `String` with ASCII letters converted and all other bytes unchanged |
 | `trim()` | the text without spaces, tabs and line breaks around it |
 | `split()` | a `Vec<str>` of the words between runs of spaces, tabs and line breaks |
 | `split(sep)` | a `Vec<str>` of the parts between each `sep`, empty ones included |
@@ -126,6 +127,16 @@ s.extend(", ");
 s.extend("world");
 s.push('!');
 println("{} ({} bytes)", s, s.len()); // hello, world! (13 bytes)
+```
+
+`String.remove(i)` returns byte `i` and fills the gap with the last byte
+in O(1). This can change the order and break UTF-8 sequences.
+
+```zeru
+var s = String.from("abcd");
+println("{}", s.remove(0)); // 97
+println("{}", s); // dbc
+println("{} {}", "Año".to_uppercase(), s.to_lowercase()); // AñO dbc
 ```
 
 A `String` can be used wherever a `str` is expected, so every `str` method

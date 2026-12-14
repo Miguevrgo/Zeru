@@ -1,0 +1,18 @@
+fn main() {
+    const pairs = Vec[(0, 1), (2, 3), (4, 5), (6, 7)];
+    var sum = 0;
+    for (x, y) in pairs[1..].filter(fn(p) p.1 > 2) {
+        if x == 4 {
+            break;
+        }
+        sum += y;
+    }
+    println("{}", sum);
+    for v in pairs.filter(fn(p) {
+        println("{}", p.0);
+        return true;
+    }) {
+        println("{}", v.1);
+        break;
+    }
+}

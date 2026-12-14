@@ -74,7 +74,9 @@ The methods:
 | `Vec.new()`, `Vec.with_capacity(n)` | an empty Vec, the second with room for `n` |
 | `push(x)`, `pop()` | add at the end, take from the end (`T?`, `None` when empty) |
 | `extend(other)` | add a copy of each element of the slice `other` at the end |
-| `insert(i, x)`, `remove(i)` | add or take at index `i`, moving the rest |
+| `insert(i, x)` | add at index `i`, shifting later elements right |
+| `remove(i)` | return element `i` and fill its place with the last element in O(1). This can change the order |
+| `binary_search(x)` | first index of `x` in ascending order, or `None`, in O(log n). Also works on arrays and slices |
 | `len()`, `is_empty()`, `capacity()` | sizes |
 | `get(i)` | a reference to element `i`, or `None` past the end |
 | `swap(i, j)`, `sort()`, `sort_by(before)`, `sort_by_key(key)`, `reverse()` | reorder in place |
@@ -95,6 +97,9 @@ v.sort();
 println("{} {} {}", v[0], v[1], v[2]); // 3 5 8
 println("{} {}", v.contains(8), v.sum()); // true 16
 println("{}", v.max().unwrap()); // 8
+println("{}", v.binary_search(5).unwrap()); // 1
+println("{}", v.remove(0)); // 3
+println("{}", v); // [8, 5]
 println("{}", v.get(10).is_none()); // true
 ```
 

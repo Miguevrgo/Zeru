@@ -1,0 +1,13 @@
+fn sign(x: i32) i32 {
+    return match x {
+        n if n < -1 => -1,
+        n if n >= -1 && n <= 1 => 0,
+        n if n > 1 => 1,
+    };
+}
+
+fn main() {
+    for x in [-2, -1, 0, 1, 2] {
+        println("{}", sign(x));
+    }
+}

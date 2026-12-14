@@ -508,11 +508,9 @@ impl<'a, 'ctx> Lower<'a, 'ctx> {
         let slot = self.buffer_slot(data, elem, at);
         let removed = self.alloca(elem, "removed");
         self.copy_bits(removed, slot, elem);
-        let next = self.builder.build_int_add(at, one, "next").unwrap();
-        let after = self.buffer_slot(data, elem, next);
-        let tail = self.builder.build_int_sub(current, next, "tail").unwrap();
-        self.move_elements(slot, after, elem, tail);
         let shrunk = self.builder.build_int_sub(current, one, "shrunk").unwrap();
+        let last = self.buffer_slot(data, elem, shrunk);
+        self.copy_bits(slot, last, elem);
         self.store_field(vec, ty, 1, shrunk);
         self.load_val(removed, elem)
     }

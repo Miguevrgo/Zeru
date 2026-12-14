@@ -9,6 +9,7 @@ use crate::ty::{Ty, TyKind, Types};
 
 use super::body::{Fixed, FnCx};
 use super::expr::branch_order;
+use super::interval::{Interval, constraint};
 
 /// The binding a match on text tests its values against, a name no code
 /// can write.
@@ -386,6 +387,26 @@ impl FnCx<'_, '_> {
                 && guarded
                 && !self.names_a_value(name)
             {
+                if let Some(int) = self.cx.types.as_int(subject)
+                    && let Some((binding, range)) =
+                        arm.guard.as_ref().and_then(|g| constraint(g, true))
+                    && binding == name
+                {
+                    let range = range.intersect(Interval {
+                        low: int.min(),
+                        high: int.max(),
+                    });
+                    let tests = vec![Test {
+                        slot: None,
+                        low: range.low,
+                        high: range.high,
+                    }];
+                    if range.empty() || repeated(&tests, &covered, None).is_some() {
+                        self.warn("This match guard can never select this arm", pattern.span);
+                    } else {
+                        covered.push((tests, pattern.span));
+                    }
+                }
                 shapes.push(Shape {
                     tags: Vec::new(),
                     binds: vec![(name.to_string(), subject, vec![Payload::Whole.into()])],
@@ -393,11 +414,11 @@ impl FnCx<'_, '_> {
                 continue;
             }
             let shape = self.shape(pattern, subject, guarded, &mut covered, combos.as_deref());
-            failed |= shape.tags.is_empty();
+            failed |= shape.tags.is_empty() && !matches!(pattern.kind, PatternKind::Default);
             shapes.push(shape);
         }
 
-        if has_default || failed {
+        if failed {
             return (shapes, None);
         }
         let int = self.cx.types.as_int(subject);
@@ -429,6 +450,7 @@ impl FnCx<'_, '_> {
                     })
                     .collect()
             }
+            (None, _) if has_default => return (shapes, None),
             (None, _) => {
                 let shown = self.ty(subject);
                 let fix = self.added_arms(arms, &["default".to_string()], span);
@@ -438,6 +460,14 @@ impl FnCx<'_, '_> {
                 return (shapes, fix.map(|fix| (self.cx.errors.len() - 1, fix)));
             }
         };
+        if has_default {
+            if missing.is_empty()
+                && let Some(arm) = arms.last()
+            {
+                self.warn("This default arm is never reached", arm.pattern.span);
+            }
+            return (shapes, None);
+        }
         if !missing.is_empty() {
             const SHOWN: usize = 4;
             let added = match missing.len() > SHOWN || int.is_some() {

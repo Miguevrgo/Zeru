@@ -12,6 +12,7 @@ use crate::token::Token;
 use crate::ty::{Ty, TyKind, Types};
 
 use super::infer::{DeferredCall, Var};
+use super::interval::{Interval, constraint};
 use super::{Checker, Receiver, Scope};
 
 /// One function being checked. `diverges` says that
@@ -34,6 +35,7 @@ pub(super) struct FnCx<'c, 'a> {
     marks: Vec<usize>,
     pub(super) diverges: bool,
     breaks: Vec<bool>,
+    bounds: Vec<(LocalId, Interval)>,
     pub(super) vars: Vec<Var>,
     pub(super) deferred: Vec<DeferredCall>,
     pub(super) outer: Vec<Outer>,
@@ -164,6 +166,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             marks: Vec::new(),
             diverges: false,
             breaks: Vec::new(),
+            bounds: Vec::new(),
             vars: Vec::new(),
             deferred: Vec::new(),
             outer: Vec::new(),
@@ -933,6 +936,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     /// A block, warning at the first statement control cannot reach.
     pub(super) fn block(&mut self, statements: &[Statement]) -> Block {
         self.enter();
+        let bounds = self.bounds.len();
         let reached = !self.diverges;
         let mut warned = false;
         let mut stmts = Vec::new();
@@ -943,8 +947,35 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             stmts.extend(self.stmt(statement));
         }
+        self.bounds.truncate(bounds);
         self.leave();
         Block { stmts }
+    }
+
+    fn refine(&mut self, condition: &Expression, yes: bool) {
+        let Some((name, range)) = constraint(condition, yes) else {
+            return;
+        };
+        let Some(id) = self.local(name) else { return };
+        let ty = self.local_ty(id);
+        let Some(int) = self.cx.types.as_int(ty) else {
+            return;
+        };
+        let mut known = Interval {
+            low: int.min(),
+            high: int.max(),
+        };
+        if let Some((_, prior)) = self.bounds.iter().rev().find(|(local, _)| *local == id) {
+            known = *prior;
+        }
+        let narrowed = known.intersect(range);
+        if narrowed.empty() {
+            if yes {
+                self.warn("This condition is always false", condition.span);
+            }
+        } else if self.fixed[id.0 as usize].is_some() {
+            self.bounds.push((id, narrowed));
+        }
     }
 
     fn branch(&mut self, statement: &Statement) -> Block {
@@ -1054,9 +1085,18 @@ impl<'c, 'a> FnCx<'c, 'a> {
             } => {
                 let cond = self.condition(condition, "If condition must be boolean, got ");
                 let before = self.diverges;
+                let mark = self.bounds.len();
+                self.refine(condition, true);
                 let then = self.branch(then_branch);
                 let then_leaves = std::mem::replace(&mut self.diverges, before);
+                self.bounds.truncate(mark);
+                if then_leaves || else_branch.is_some() {
+                    self.refine(condition, false);
+                }
                 let otherwise = else_branch.as_ref().map(|branch| self.branch(branch));
+                if !then_leaves {
+                    self.bounds.truncate(mark);
+                }
                 self.diverges = before || (then_leaves && otherwise.is_some() && self.diverges);
                 StmtKind::If {
                     cond,
@@ -1512,7 +1552,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             StmtKind::Return(value) => {
                 !plain.body && value.as_mut().is_none_or(|value| self.plain(value, plain))
             }
-            StmtKind::Continue => true,
+            StmtKind::Continue | StmtKind::Break => true,
             StmtKind::If {
                 cond,
                 then,
@@ -1533,7 +1573,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 self.plain(start, plain) && self.plain(end, plain) && self.plain_block(body, plain)
             }
             StmtKind::Block(block) => self.plain_block(block, plain),
-            StmtKind::Break | StmtKind::ForEach { .. } => false,
+            StmtKind::ForEach { .. } => false,
         }
     }
 

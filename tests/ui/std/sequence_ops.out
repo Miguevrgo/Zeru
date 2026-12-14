@@ -1,0 +1,14 @@
+status: exit 0
+-- stdout
+true 1
+true 2
+true 3
+false 3
+false 3
+true true true
+true false
+1 0
+true true
+az-ñ AZ-ñ aZ-ñ
+97
+dbc
