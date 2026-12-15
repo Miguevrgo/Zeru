@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Language
+- Track borrows through reference fields, improve numeric and map inference, and check named integer guards.
 - Check disjoint integer guards and reuse the std name index across diagnostics.
 - Fuse eligible loops with `break`, check integer guards and warn on impossible branches.
 - Untyped local variables initialized to a number literal (`var n = 0;`, `var f = 0.0;`) take the type of their first constraining use, else `i32` / `f64`.

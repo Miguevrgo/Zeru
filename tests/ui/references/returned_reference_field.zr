@@ -1,0 +1,26 @@
+struct Pair {
+    left: &var Vec<i32>,
+    right: &var Vec<i32>,
+}
+
+fn first(pair: &Pair) &i32 {
+    return &pair.left[0];
+}
+
+fn grow(pair: &var Pair) {
+    pair.left.push(1);
+}
+
+fn read(pair: &var Pair) i32 {
+    const x = first(pair);
+    pair.right.push(1);
+    grow(pair);
+    return *x;
+}
+
+fn main() {
+    var a = Vec[1];
+    var b = Vec[2];
+    var pair = Pair { left: &var a, right: &var b };
+    println("{}", read(&var pair));
+}

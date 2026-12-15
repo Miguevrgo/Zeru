@@ -390,18 +390,22 @@ impl FnCx<'_, '_> {
         let expected = expected.map(|ty| self.resolve(ty));
         match expected.map(|t| self.cx.types.kind(t)) {
             Some(TyKind::F32) => {
-                let text: String = self
-                    .cx
-                    .sources
-                    .text(span)
-                    .chars()
-                    .filter(|c| !matches!(c, '_' | '(' | ')') && !c.is_whitespace())
-                    .collect();
-                let nearest = match (text.parse::<f64>(), text.parse::<f32>()) {
-                    (Ok(wide), Ok(narrow)) if wide == value => f64::from(narrow),
-                    _ => value,
-                };
-                if (value as f32).is_infinite() {
+                let source = self.cx.sources.text(span);
+                let nearest = crate::lexer::Lexer::at(source, span.start)
+                    .tokens()
+                    .into_iter()
+                    .find_map(|(token, at)| match token {
+                        Token::Float(n) if n == value.abs() => self
+                            .cx
+                            .sources
+                            .text(at)
+                            .replace('_', "")
+                            .parse::<f32>()
+                            .ok(),
+                        _ => None,
+                    })
+                    .map_or(value, |n| f64::from(n).copysign(value));
+                if (nearest as f32).is_infinite() {
                     self.error(format!("Literal {value:e} does not fit in f32"), span);
                 }
                 self.mk(ExprKind::Float(nearest), Types::F32, span)
@@ -1217,7 +1221,7 @@ impl FnCx<'_, '_> {
         })
     }
 
-    fn open_literal_expr(&self, e: &Expression) -> Option<Ty> {
+    pub(super) fn open_literal_expr(&self, e: &Expression) -> Option<Ty> {
         let ExpressionKind::Identifier(name) = &e.kind else {
             return None;
         };
@@ -2137,7 +2141,23 @@ impl FnCx<'_, '_> {
                 }
             };
         };
-        let first = self.value(first, hint);
+        self.inference_root(expected, span, |this| {
+            this.array_values(first, rest, hint, span)
+        })
+    }
+
+    fn array_values(
+        &mut self,
+        first: &Expression,
+        rest: &[Expression],
+        hint: Option<Ty>,
+        span: Span,
+    ) -> Expr {
+        let first = if hint.is_none() && !rest.is_empty() {
+            self.array_head(first)
+        } else {
+            self.value(first, hint)
+        };
         let (mut first, elem) = match hint {
             Some(hint) => match self.coerce(first, hint) {
                 Ok(first) => (first, hint),
@@ -2165,6 +2185,21 @@ impl FnCx<'_, '_> {
             .cx
             .intern_or_error(TyKind::Array(elem, values.len() as u64), &[elem]);
         self.mk(ExprKind::Array(values), ty, span)
+    }
+
+    // Give leading numeric literals a type variable until later elements
+    // constrain it, without reordering reads or moves.
+    fn array_head(&mut self, first: &Expression) -> Expr {
+        let hint = |this: &mut Self, e: &Expression| {
+            super::infer::literal_default_of(e).map(|default| this.literal_local(default, e.span))
+        };
+        if let ExpressionKind::Tuple(parts) = &first.kind {
+            let hints = parts.iter().map(|e| hint(self, e)).collect();
+            self.tuple(parts, hints, first.span)
+        } else {
+            let expected = hint(self, first);
+            self.value(first, expected)
+        }
     }
 
     fn array_repeat(

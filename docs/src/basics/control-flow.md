@@ -195,7 +195,7 @@ fn main() {
 ```
 
 Arms that between them take every value of the type need no `default`.
-An arm with an `if` does not count, since its condition may fail:
+A guarded arm counts when the compiler can prove which integers it covers.
 
 ```zeru
 fn half(b: u8) str {
@@ -230,10 +230,11 @@ fn main() {
 
 ### Integer guards
 
-The compiler checks comparisons between a bound integer and a literal in
-either order. It tracks separate ranges for `!=` and combines comparisons
-on the same variable with `&&`, `||` and `!`. Guards that call a function or
-compare different variables still need a fallback.
+The compiler checks comparisons between a bound integer and a literal or
+a module-level integer constant in either order. It tracks separate ranges
+for `!=` and combines comparisons on the same variable with `&&`, `||` and
+`!`. Guards that call a function or compare different variables still need
+a fallback.
 
 ```zeru
 const x = -3;

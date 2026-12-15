@@ -116,9 +116,12 @@ const EXACT: usize = 16;
 /// What a call may do to what one of its arguments reaches: `links`, store
 /// in it a reference into what the same pointer points at; `frees`, free or
 /// move a part of it; `from`, store behind it references other arguments
-/// carry, bit `j` for argument `j`.
-#[derive(Clone, Copy, PartialEq)]
+/// carry, bit `j` for argument `j`. `returned` and `changed` track borrows
+/// and mutations through reference fields outside the argument itself.
+#[derive(Clone, PartialEq)]
 pub(super) struct Effect {
+    returned: Vec<Path>,
+    changed: Vec<Path>,
     links: bool,
     frees: bool,
     from: u64,
@@ -142,9 +145,8 @@ pub(super) fn check(
     cx.errors
 }
 
-/// The effects of each function, found by checking it. Only a body with a
-/// parameter that can hold a reference into itself is checked, again until
-/// no function changes; any other links nothing and may free anything.
+/// Recheck functions that may link a parameter to itself or reach
+/// through a reference field until their effects stop changing.
 pub(super) fn effects(
     bodies: &[Body],
     program: &Program,
@@ -154,19 +156,24 @@ pub(super) fn effects(
 ) -> Vec<Vec<Effect>> {
     let can = |body: &Body| {
         body.locals[1..=body.arg_count].iter().any(|decl| {
-            let ty = program.types.referent(decl.ty).unwrap_or(decl.ty);
+            let pointee = program.types.referent(decl.ty);
+            let ty = pointee.unwrap_or(decl.ty);
             program.may_point_into(ty, ty, false)
+                || (pointee.is_some() && program.reaches(ty, Part::Ref, &mut Vec::new()))
         })
     };
+    let tracked: Vec<_> = bodies.iter().map(can).collect();
     let flows = flows(bodies, program);
-    let mut effects: Vec<Vec<Effect>> = bodies
+    let mut effects: Vec<Vec<Effect>> = tracked
         .iter()
         .zip(&flows)
-        .map(|(body, from)| {
+        .map(|(&track, from)| {
             from.iter()
                 .map(|&from| Effect {
+                    returned: Vec::new(),
+                    changed: Vec::new(),
                     links: false,
-                    frees: !can(body),
+                    frees: !track,
                     from,
                 })
                 .collect()
@@ -174,11 +181,19 @@ pub(super) fn effects(
         .collect();
     let mut changed = true;
     while std::mem::take(&mut changed) {
-        for (at, body) in bodies.iter().enumerate().filter(|(_, body)| can(body)) {
+        for (at, body) in bodies.iter().enumerate().filter(|(at, _)| tracked[*at]) {
             let mut cx = Cx::new(body, program, sources, methods, &effects, changes);
             cx.run();
+            let paths = |set: &BTreeSet<Path>, arg| {
+                set.iter()
+                    .filter(|p| p.root.0 as usize == arg)
+                    .cloned()
+                    .collect()
+            };
             let found: Vec<Effect> = (1..=body.arg_count)
                 .map(|arg| Effect {
+                    returned: paths(&cx.returned, arg),
+                    changed: paths(&cx.changed, arg),
                     links: cx.linked.contains(&Local(arg as u32)),
                     frees: cx.freed.contains(&Local(arg as u32)),
                     from: flows[at][arg - 1],
@@ -423,6 +438,8 @@ struct Cx<'a> {
     behind: HashMap<(Local, usize), Path>,
     linked: HashSet<Local>,
     freed: HashSet<Local>,
+    returned: BTreeSet<Path>,
+    changed: BTreeSet<Path>,
     readers: HashMap<usize, usize>,
     sealed: HashSet<usize>,
     live_in: Vec<BTreeSet<Local>>,
@@ -460,6 +477,8 @@ impl<'a> Cx<'a> {
             behind: HashMap::new(),
             linked: HashSet::new(),
             freed: HashSet::new(),
+            returned: BTreeSet::new(),
+            changed: BTreeSet::new(),
             readers: HashMap::new(),
             sealed: HashSet::new(),
             live_in: Vec::new(),
@@ -496,6 +515,11 @@ impl<'a> Cx<'a> {
                 };
                 let place = match rvalue {
                     Rvalue::AddressOf(place) if cx.is_ref(dest) => place.clone(),
+                    Rvalue::Use(Operand::Copy(place) | Operand::Move(place))
+                        if cx.is_ref(dest) && place.projection.contains(&Projection::Deref) =>
+                    {
+                        place.clone().project(Projection::Deref)
+                    }
                     Rvalue::VecGet(place, _) | Rvalue::SlotRef(place, _) => {
                         place.clone().project(Projection::Index(None))
                     }
@@ -1034,6 +1058,16 @@ impl<'a> Cx<'a> {
             .collect()
     }
 
+    fn add_paths(&mut self, loan: usize, mut paths: Vec<Path>) {
+        paths.extend(self.loans[loan].paths.iter().cloned());
+        paths.sort();
+        paths.dedup();
+        if paths != self.loans[loan].paths {
+            let before = std::mem::replace(&mut self.loans[loan].paths, paths);
+            self.grew |= !before.is_empty();
+        }
+    }
+
     /// The loans the value of `rvalue`, computed at statement `at`, holds.
     /// A reference taken there holds its own loan only: the loans held by
     /// what it points at are reached through it.
@@ -1043,22 +1077,22 @@ impl<'a> Cx<'a> {
         at: (usize, usize),
         facts: &BTreeSet<Fact>,
     ) -> Vec<(usize, bool)> {
-        match rvalue {
-            Rvalue::AddressOf(place) | Rvalue::VecGet(place, _) | Rvalue::SlotRef(place, _) => {
-                let Some(&loan) = self.made.get(&at) else {
-                    return self.carried(place, facts);
-                };
-                let mut paths = self.canonical(&self.loans[loan].place, facts);
-                paths.extend(self.loans[loan].paths.iter().cloned());
-                paths.sort();
-                paths.dedup();
-                if paths != self.loans[loan].paths {
-                    let before = std::mem::replace(&mut self.loans[loan].paths, paths);
-                    self.grew |= !before.is_empty();
+        if let Some(&loan) = self.made.get(&at) {
+            if let Rvalue::Use(value) = rvalue {
+                let held = self.carried_operand(value, facts);
+                if !held.is_empty() {
+                    return held;
                 }
-                vec![(loan, false)]
             }
-            Rvalue::DeepCopy(place)
+            let paths = self.canonical(&self.loans[loan].place, facts);
+            self.add_paths(loan, paths);
+            return vec![(loan, false)];
+        }
+        match rvalue {
+            Rvalue::AddressOf(place)
+            | Rvalue::VecGet(place, _)
+            | Rvalue::SlotRef(place, _)
+            | Rvalue::DeepCopy(place)
             | Rvalue::VecPop(place)
             | Rvalue::VecRemove(place, _)
             | Rvalue::SlotTake(place, _)
@@ -1132,6 +1166,33 @@ impl<'a> Cx<'a> {
             }));
         }
         escaped
+    }
+
+    fn projected(
+        &self,
+        arg: &Operand,
+        paths: &[Path],
+        facts: &BTreeSet<Fact>,
+    ) -> Option<(Place, Vec<Path>)> {
+        if paths.is_empty() {
+            return None;
+        }
+        let (Operand::Copy(place) | Operand::Move(place)) = arg else {
+            return None;
+        };
+        let place = place.clone().project(Projection::Deref);
+        let mut result = Vec::new();
+        for base in self.canonical(&place, facts) {
+            for suffix in paths {
+                let mut path = base.clone();
+                for &step in &suffix.steps[1..] {
+                    path = extend(path, step, suffix.ty);
+                }
+                path.deep |= suffix.deep;
+                result.push(path);
+            }
+        }
+        Some((place, result))
     }
 
     /// Apply statement `at` of block `b` to `facts`, returning the loans
@@ -1218,7 +1279,21 @@ impl<'a> Cx<'a> {
                 }
             }
             if let Some(dest) = dest {
-                let returned = self.derive(b, &returnable, facts, dest);
+                let mut returned = self.derive(b, &returnable, facts, dest);
+                // A reference field points outside the argument's own storage.
+                for (i, (arg, effect)) in args.iter().zip(effects).enumerate() {
+                    let Some((place, paths)) = self.projected(arg, &effect.returned, facts) else {
+                        continue;
+                    };
+                    // The terminator follows all statements, with one slot per argument.
+                    let loan = *self.made.entry((b, at + i)).or_insert_with(|| {
+                        self.loans
+                            .push(Loan::new(place, false, block.terminator.span, None));
+                        self.loans.len() - 1
+                    });
+                    self.add_paths(loan, paths);
+                    returned.push((loan, false));
+                }
                 escaped.extend(self.store(facts, dest, returned));
             }
             return escaped;
@@ -1536,6 +1611,16 @@ impl<'a> Cx<'a> {
         self.conflict(&accessed, rule, live, at, span);
     }
 
+    fn through_field(&self, path: &Path) -> Option<Path> {
+        ((1..=self.body.arg_count).contains(&(path.root.0 as usize))
+            && path.steps.first() == Some(&Step::Deref)
+            && path.steps[1..].contains(&Step::Deref))
+        .then(|| Path {
+            anchor: None,
+            ..path.clone()
+        })
+    }
+
     /// Note the locals behind which `rule`'s access to `accessed` may free
     /// or move a part.
     fn frees(&mut self, accessed: &[Path], rule: Rule) {
@@ -1547,6 +1632,9 @@ impl<'a> Cx<'a> {
             if path.steps.contains(&Step::Deref) && (rule == Rule::Move || self.has(path.ty, part))
             {
                 self.freed.insert(path.root);
+                if let Some(path) = self.through_field(path) {
+                    self.changed.insert(path);
+                }
             }
         }
     }
@@ -1574,6 +1662,10 @@ impl<'a> Cx<'a> {
             })
             .collect();
         for (i, arg) in args.iter().enumerate() {
+            if let Some((_, paths)) = self.projected(arg, &effects[i].changed, facts) {
+                self.frees(&paths, Rule::Owning);
+                self.conflict(&paths, Rule::Owning, live, at, self.span(at.0, at.1));
+            }
             let frees = effects[i].frees;
             for loan in self.writable(arg, facts) {
                 let accessed: Vec<Path> = self.loans[loan]
@@ -1785,6 +1877,11 @@ impl<'a> Cx<'a> {
     /// that its callers lend for the call only.
     fn check_return(&mut self, facts: &BTreeSet<Fact>) {
         for (loan, _) in Self::held(facts, RETURN) {
+            for path in &self.loans[loan].paths {
+                if let Some(path) = self.through_field(path) {
+                    self.returned.insert(path);
+                }
+            }
             let lent = self.loans[loan]
                 .paths
                 .iter()

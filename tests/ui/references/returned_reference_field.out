@@ -1,0 +1,19 @@
+status: compile error
+-- stderr
+Error: Cannot change 'pair' while 'x' still refers into it
+    ╭─[ tests/ui/references/returned_reference_field.zr:17:5 ]
+    │
+ 15 │     const x = first(pair);
+    │               ─────┬─────
+    │                    ╰─────── 'x' borrows here
+    │
+ 17 │     grow(pair);
+    │     ─────┬────
+    │          ╰────── this can free or move what 'x' points at
+ 18 │     return *x;
+    │             ┬
+    │             ╰── 'x' is used later here
+    │
+    │ Help: finish with 'x' before this, or keep a copy of the value instead of a reference into 'pair'
+────╯
+[-] Error: aborting due to previous error

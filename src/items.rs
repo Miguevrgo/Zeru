@@ -132,6 +132,13 @@ impl<'a> Items<'a> {
                 is_const: true,
                 ..
             } => (ItemKind::Const, name),
+            StatementKind::VarTuple { .. } => {
+                self.errors.push(ZeruError::semantic(
+                    "Tuple destructuring is only available inside functions",
+                    statement.span,
+                ));
+                return;
+            }
             _ => return,
         };
         let shown = self.qualified(module, name);

@@ -243,8 +243,8 @@ println("{}", scores); // [(1, "zoe"), (2, "ann"), (2, "bob")]
 
 ### Taking a tuple apart
 
-`var` and `const` can give each part of a tuple its own name. Types may be
-written after each name, and `_` leaves a part out:
+Inside a function, `var` and `const` can give each part of a tuple its own
+name. Types may be written after each name, and `_` leaves a part out.
 
 ```zeru
 fn divide(a: i32, b: i32) (i32, i32) {

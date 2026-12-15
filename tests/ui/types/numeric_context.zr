@@ -1,0 +1,21 @@
+const LIMIT: i32 = 8;
+
+fn small(x: i32) bool {
+    return match x {
+        n if LIMIT > n => true,
+        n if n >= LIMIT => false,
+    };
+}
+
+fn numbers(input: str) Vec<usize> {
+    return input.split().map(fn(n) n.parse().unwrap());
+}
+
+fn main() {
+    const n = 255;
+    const alias = n;
+    const x: u8 = alias;
+    const pairs = [(0, x), (x, 0)];
+    println("{} {} {}", [0, x], Vec[0, x][1], pairs);
+    println("{} {} {}", small(7), small(8), numbers("3000000000 5"));
+}

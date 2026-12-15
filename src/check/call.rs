@@ -1294,6 +1294,14 @@ impl FnCx<'_, '_> {
                 !self.cx.types.contains_var(param)
             })
         });
+        // A bare generic result may itself be optional. Only propagate
+        // a known collection shape before checking the closure.
+        if !ready.is_empty()
+            && let Some(wanted) = self.unwrap_expected(expected)
+            && matches!(self.cx.types.kind(ret), TyKind::Vec(_))
+        {
+            self.fits(wanted, ret, false);
+        }
         for at in ready {
             let callable = callable(at).expect("partitioned above").clone();
             checked[at] = Some(self.callable_argument(&args[at], &callable, &generics, def));

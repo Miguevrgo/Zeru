@@ -1,0 +1,10 @@
+status: compile error
+-- stderr
+Error: Tuple destructuring is only available inside functions
+   ╭─[ tests/ui/destructuring/global.zr:1:1 ]
+   │
+ 1 │ const (A, B) = missing();
+   │ ────────────┬────────────
+   │             ╰────────────── Tuple destructuring is only available inside functions
+───╯
+[-] Error: aborting due to previous error

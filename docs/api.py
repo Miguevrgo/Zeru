@@ -326,6 +326,10 @@ def builtin_pages(builtins):
 
 
 def module_pages():
+    modules = {str(p.relative_to(STD).with_suffix("")) for p in STD.rglob("*.zr")}
+    missing = modules - {"builtin"} - set(MODULES)
+    if missing:
+        raise ValueError(f"Missing API pages for {sorted(missing)}")
     pages = []
     for module in MODULES:
         page = Page(module.replace("/", "-") + ".html", f"std.{module.replace('/', '.')}", "module")

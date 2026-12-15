@@ -56,7 +56,7 @@ impl FnCx<'_, '_> {
         self.literal_local(Types::I32, span)
     }
 
-    fn literal_local(&mut self, default: Ty, span: Span) -> Ty {
+    pub(super) fn literal_local(&mut self, default: Ty, span: Span) -> Ty {
         let ty = self.new_var("T", "number", span);
         let var = self.vars.last_mut().expect("just made");
         var.local = true;
@@ -70,6 +70,9 @@ impl FnCx<'_, '_> {
     /// `with_capacity`, and a generic struct through any function of it that
     /// takes no `self` and makes one.
     pub(super) fn open_type(&mut self, value: &Expression) -> Option<Ty> {
+        if let Some(ty) = self.open_literal_expr(value) {
+            return Some(ty);
+        }
         if let Some(default) = literal_default_of(value) {
             return Some(self.literal_local(default, value.span));
         }
@@ -464,35 +467,34 @@ impl FnCx<'_, '_> {
         expr
     }
 
+    fn local_var_in(&self, ty: Ty, literal: bool) -> Option<u32> {
+        if let TyKind::Infer(id) = *self.cx.types.kind(ty) {
+            let var = &self.vars[id as usize];
+            return (var.local && (!literal || var.literal.is_some())).then_some(id);
+        }
+        self.cx
+            .types
+            .args(ty)?
+            .into_iter()
+            .find_map(|arg| self.local_var_in(arg, literal))
+    }
+
     /// Default any undecided local literal variables nested inside `ty`.
     pub(super) fn default_literals_in(&mut self, ty: Ty) {
-        loop {
-            let ty = self.resolve(ty);
-            let Some(var) = (0..self.vars.len() as u32).find(|&var| {
-                let v = &self.vars[var as usize];
-                v.local
-                    && v.literal.is_some()
-                    && self.cx.types.has(ty, &|kind| *kind == TyKind::Infer(var))
-            }) else {
-                return;
-            };
-            let default = self.vars[var as usize].literal.unwrap();
-            self.vars[var as usize].defaulted = true;
-            if !self.bind(var, default) {
-                return;
-            }
+        let mut ty = self.resolve(ty);
+        while let Some(var) = self.local_var_in(ty, true) {
+            let v = &mut self.vars[var as usize];
+            v.defaulted = true;
+            v.value = v.literal;
+            ty = self.resolve(ty);
         }
     }
 
-    /// Whether `ty` still holds a local variable, which is then reported at
-    /// `span` and taken as an error from there on.
+    /// Report a local generic type that is still unknown at the point of use.
     pub(super) fn open(&mut self, ty: Ty, span: Span) -> bool {
         self.default_literals_in(ty);
         let ty = self.resolve(ty);
-        let Some(var) = (0..self.vars.len() as u32).find(|&var| {
-            self.vars[var as usize].local
-                && self.cx.types.has(ty, &|kind| *kind == TyKind::Infer(var))
-        }) else {
+        let Some(var) = self.local_var_in(ty, false) else {
             return false;
         };
         let call = self.vars[var as usize].call.clone();
@@ -560,7 +562,7 @@ fn accepts_literal(types: &Types, default: Ty, ty: Ty) -> bool {
     }
 }
 
-fn literal_default_of(value: &Expression) -> Option<Ty> {
+pub(super) fn literal_default_of(value: &Expression) -> Option<Ty> {
     match &value.kind {
         ExpressionKind::Int(_) => Some(Types::I32),
         ExpressionKind::Float(_) => Some(Types::F64),

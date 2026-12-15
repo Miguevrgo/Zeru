@@ -9,7 +9,7 @@ use crate::ty::{Ty, TyKind, Types};
 
 use super::body::{Fixed, FnCx};
 use super::expr::branch_order;
-use super::interval::{Interval, constraint, intersect};
+use super::interval::{Interval, intersect};
 
 /// The binding a match on text tests its values against, a name no code
 /// can write.
@@ -392,7 +392,7 @@ impl FnCx<'_, '_> {
             {
                 if let Some(int) = self.cx.types.as_int(subject)
                     && let Some((binding, range)) =
-                        arm.guard.as_ref().and_then(|g| constraint(g, true))
+                        arm.guard.as_ref().and_then(|g| self.constraint(g, true))
                     && binding == name
                 {
                     let ranges = intersect(&range, &[Interval::from(int)]);

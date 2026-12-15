@@ -12,7 +12,7 @@ use crate::token::Token;
 use crate::ty::{Ty, TyKind, Types};
 
 use super::infer::{DeferredCall, Var};
-use super::interval::{Interval, constraint, intersect};
+use super::interval::{Interval, intersect};
 use super::{Checker, Receiver, Scope};
 
 /// One function being checked. `diverges` says that
@@ -953,7 +953,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     fn refine(&mut self, condition: &Expression, yes: bool) {
-        let Some((name, range)) = constraint(condition, yes) else {
+        let Some((name, range)) = self.constraint(condition, yes) else {
             return;
         };
         let Some(id) = self.local(name) else { return };
