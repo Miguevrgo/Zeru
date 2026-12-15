@@ -3,6 +3,7 @@
 //! or the std module to import for it.
 
 use std::path::Path;
+use std::sync::LazyLock;
 
 use crate::errors::{Sources, Span, ZeruError};
 
@@ -179,9 +180,9 @@ fn edit_distance(a: &str, b: &str) -> usize {
     rows[a.len()][b.len()]
 }
 
-/// Each std module, as `std.collections.hashmap`, with its source.
-pub(crate) fn std_modules() -> Vec<(String, String)> {
-    fn walk(dir: &Path, prefix: &str, found: &mut Vec<(String, String)>) {
+/// Each std module with its public names, read once on the first diagnostic that needs them.
+pub(crate) fn std_modules() -> &'static [(String, Vec<String>)] {
+    fn walk(dir: &Path, prefix: &str, found: &mut Vec<(String, Vec<String>)>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
@@ -194,28 +195,32 @@ pub(crate) fn std_modules() -> Vec<(String, String)> {
             if path.is_dir() {
                 walk(&path, &module, found);
             } else if path.extension().is_some_and(|e| e == "zr") && module != "std.builtin" {
-                found.push((module, std::fs::read_to_string(&path).unwrap_or_default()));
+                let source = std::fs::read_to_string(&path).unwrap_or_default();
+                found.push((module, publics(&source)));
             }
         }
     }
-    let mut found = Vec::new();
-    if let Some(std) = crate::driver::std_path() {
-        walk(&std, "std", &mut found);
-    }
-    found.sort();
-    found
+    static INDEX: LazyLock<Vec<(String, Vec<String>)>> = LazyLock::new(|| {
+        let mut found = Vec::new();
+        if let Some(std) = crate::driver::std_path() {
+            walk(&std, "std", &mut found);
+        }
+        found.sort();
+        found
+    });
+    &INDEX
 }
 
 /// The std module that declares a public `name` at its top level, one an
 /// import names `short`, as `std.math` for `math`, when that is given.
-pub(super) fn std_home(short: Option<&str>, name: &str) -> Option<String> {
+pub(super) fn std_home(short: Option<&str>, name: &str) -> Option<&'static str> {
     std_modules()
-        .into_iter()
-        .find(|(module, source)| {
+        .iter()
+        .find(|(module, names)| {
             short.is_none_or(|short| module.rsplit('.').next() == Some(short))
-                && source.lines().any(|line| declared(line) == Some(name))
+                && names.iter().any(|item| item == name)
         })
-        .map(|(module, _)| module)
+        .map(|(module, _)| module.as_str())
 }
 
 /// Help for the unknown `name` written at `span`: the std module to import
@@ -233,16 +238,16 @@ pub(super) fn unknown_name(
         .split_once("::")
         .and_then(|(short, item)| std_home(Some(short), item))
     {
-        suggest_import(sources, error, span, &module, None);
+        suggest_import(sources, error, span, module, None);
     } else if let Some(module) = std_home(None, name) {
-        suggest_import(sources, error, span, &module, Some(name));
+        suggest_import(sources, error, span, module, Some(name));
     } else {
         did_you_mean(error, name, candidates, at);
     }
 }
 
 /// The public names a file declares at its top level.
-pub(super) fn publics(source: &str) -> Vec<String> {
+fn publics(source: &str) -> Vec<String> {
     source
         .lines()
         .filter_map(declared)

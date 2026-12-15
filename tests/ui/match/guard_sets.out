@@ -1,0 +1,23 @@
+status: exit 0
+-- warnings
+Warning: This condition is always false
+    ╭─[ tests/ui/match/guard_sets.zr:13:8 ]
+    │
+ 13 │     if x == 7 {
+    │        ───┬──
+    │           ╰──── This condition is always false
+────╯
+Warning: Earlier arms already cover this pattern
+    ╭─[ tests/ui/match/guard_sets.zr:18:9 ]
+    │
+ 18 │         1 => println("redundant"),
+    │         ┬
+    │         ╰── Earlier arms already cover this pattern
+────╯
+-- stdout
+nonzero
+1
+2
+3
+2
+1

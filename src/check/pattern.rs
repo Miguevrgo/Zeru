@@ -9,7 +9,7 @@ use crate::ty::{Ty, TyKind, Types};
 
 use super::body::{Fixed, FnCx};
 use super::expr::branch_order;
-use super::interval::{Interval, constraint};
+use super::interval::{Interval, constraint, intersect};
 
 /// The binding a match on text tests its values against, a name no code
 /// can write.
@@ -362,6 +362,9 @@ impl FnCx<'_, '_> {
         let combos = combinations(&listed);
 
         let mut covered = Vec::new();
+        // Deduced coverage can prove exhaustiveness but must not turn a
+        // later explicit pattern into a duplicate-pattern error.
+        let mut guards = Vec::new();
         let mut has_default = false;
         let mut failed = false;
         let mut shapes = Vec::new();
@@ -392,19 +395,20 @@ impl FnCx<'_, '_> {
                         arm.guard.as_ref().and_then(|g| constraint(g, true))
                     && binding == name
                 {
-                    let range = range.intersect(Interval {
-                        low: int.min(),
-                        high: int.max(),
-                    });
-                    let tests = vec![Test {
-                        slot: None,
-                        low: range.low,
-                        high: range.high,
-                    }];
-                    if range.empty() || repeated(&tests, &covered, None).is_some() {
+                    let ranges = intersect(&range, &[Interval::from(int)]);
+                    let before = guards.len();
+                    for Interval { low, high } in ranges {
+                        let tests = vec![Test {
+                            slot: None,
+                            low,
+                            high,
+                        }];
+                        if repeated(&tests, covered.iter().chain(&guards), None).is_none() {
+                            guards.push((tests, pattern.span));
+                        }
+                    }
+                    if guards.len() == before {
                         self.warn("This match guard can never select this arm", pattern.span);
-                    } else {
-                        covered.push((tests, pattern.span));
                     }
                 }
                 shapes.push(Shape {
@@ -413,7 +417,14 @@ impl FnCx<'_, '_> {
                 });
                 continue;
             }
-            let shape = self.shape(pattern, subject, guarded, &mut covered, combos.as_deref());
+            let shape = self.shape(
+                pattern,
+                subject,
+                guarded,
+                &mut covered,
+                &guards,
+                combos.as_deref(),
+            );
             failed |= shape.tags.is_empty() && !matches!(pattern.kind, PatternKind::Default);
             shapes.push(shape);
         }
@@ -421,6 +432,7 @@ impl FnCx<'_, '_> {
         if failed {
             return (shapes, None);
         }
+        covered.extend(guards);
         let int = self.cx.types.as_int(subject);
         let missing: Vec<String> = match (all, &combos) {
             _ if let Some(int) = int => gaps(&covered, int.min(), int.max()),
@@ -567,6 +579,7 @@ impl FnCx<'_, '_> {
         subject: Ty,
         guarded: bool,
         covered: &mut Vec<(Vec<Test>, Span)>,
+        guards: &[(Vec<Test>, Span)],
         combos: Option<&[Vec<i128>]>,
     ) -> Shape {
         let alternatives = match &pattern.kind {
@@ -577,13 +590,17 @@ impl FnCx<'_, '_> {
         let mut shape: Option<Shape> = None;
         for alternative in alternatives {
             for (tests, binds) in self.tested(alternative, subject) {
-                if let Some(first) = repeated(&tests, covered, combos) {
+                if let Some(first) = repeated(&tests, covered.iter(), combos) {
                     self.error(
                         "This value is already matched by an earlier arm",
                         alternative.span,
                     )
                     .note("matched first here, so this arm never runs for it", first)
                     .help("remove this arm, or narrow it to values no earlier arm takes");
+                } else if !guards.is_empty()
+                    && repeated(&tests, covered.iter().chain(guards), combos).is_some()
+                {
+                    self.warn("Earlier arms already cover this pattern", alternative.span);
                 }
                 if !guarded {
                     covered.push((tests.clone(), alternative.span));
@@ -1007,9 +1024,9 @@ fn combinations(listed: &[Vec<String>]) -> Option<Vec<Vec<i128>>> {
 /// Where earlier arms already took every value `tests` takes: for one
 /// value or range, all of it between them; for a tuple, each combination
 /// of its `combos`.
-fn repeated(
+fn repeated<'a>(
     tests: &[Test],
-    covered: &[(Vec<Test>, Span)],
+    covered: impl Iterator<Item = &'a (Vec<Test>, Span)> + Clone,
     combos: Option<&[Vec<i128>]>,
 ) -> Option<Span> {
     if let [
@@ -1021,7 +1038,6 @@ fn repeated(
     ] = tests
     {
         let shared: Vec<(Vec<Test>, Span)> = covered
-            .iter()
             .filter(|(earlier, _)| earlier[0].low <= *high && *low <= earlier[0].high)
             .cloned()
             .collect();
@@ -1030,7 +1046,7 @@ fn repeated(
     let mine: Vec<&Vec<i128>> = combos?.iter().filter(|combo| takes(tests, combo)).collect();
     let mut first = None;
     for combo in mine {
-        let (_, span) = covered.iter().find(|(earlier, _)| takes(earlier, combo))?;
+        let (_, span) = covered.clone().find(|(earlier, _)| takes(earlier, combo))?;
         first = Some(*span);
     }
     first

@@ -12,7 +12,7 @@ use crate::token::Token;
 use crate::ty::{Ty, TyKind, Types};
 
 use super::infer::{DeferredCall, Var};
-use super::interval::{Interval, constraint};
+use super::interval::{Interval, constraint, intersect};
 use super::{Checker, Receiver, Scope};
 
 /// One function being checked. `diverges` says that
@@ -35,7 +35,7 @@ pub(super) struct FnCx<'c, 'a> {
     marks: Vec<usize>,
     pub(super) diverges: bool,
     breaks: Vec<bool>,
-    bounds: Vec<(LocalId, Interval)>,
+    bounds: Vec<(LocalId, Vec<Interval>)>,
     pub(super) vars: Vec<Var>,
     pub(super) deferred: Vec<DeferredCall>,
     pub(super) outer: Vec<Outer>,
@@ -961,15 +961,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let Some(int) = self.cx.types.as_int(ty) else {
             return;
         };
-        let mut known = Interval {
-            low: int.min(),
-            high: int.max(),
-        };
-        if let Some((_, prior)) = self.bounds.iter().rev().find(|(local, _)| *local == id) {
-            known = *prior;
-        }
-        let narrowed = known.intersect(range);
-        if narrowed.empty() {
+        let domain = [Interval::from(int)];
+        let known = self
+            .bounds
+            .iter()
+            .rev()
+            .find(|(local, _)| *local == id)
+            .map_or(&domain[..], |(_, prior)| prior.as_slice());
+        let narrowed = intersect(known, &range);
+        if narrowed.is_empty() {
             if yes {
                 self.warn("This condition is always false", condition.span);
             }

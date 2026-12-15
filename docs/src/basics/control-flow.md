@@ -230,19 +230,20 @@ fn main() {
 
 ### Integer guards
 
-Comparisons of a bound integer with a literal can cover an entire range.
-The compiler also recognises intersections written with `&&`. Other guards,
-such as function calls, still need a fallback.
+The compiler checks comparisons between a bound integer and a literal in
+either order. It tracks separate ranges for `!=` and combines comparisons
+on the same variable with `&&`, `||` and `!`. Guards that call a function or
+compare different variables still need a fallback.
 
 ```zeru
 const x = -3;
-const sign = match x {
-    n if n < 0 => -1,
-    n if n >= 0 => 1,
+const outside = match x {
+    n if 0 > n || n > 10 => true,
+    0..=10 => false,
 };
-println("{}", sign); // -1
+println("{}", outside); // true
 ```
 
 Zeru warns about redundant default arms and impossible integer conditions.
-For an immutable local it remembers the range inside a branch and after an
-early return.
+For an immutable local it remembers the possible ranges inside a branch
+and after an early return.

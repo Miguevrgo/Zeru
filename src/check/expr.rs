@@ -1907,7 +1907,7 @@ impl FnCx<'_, '_> {
                 .names_of(self.scope.module, ItemKind::Struct, false);
             let error = self.error(format!("Unknown struct type '{name}'"), at.unwrap_or(span));
             match suggest::std_home(None, name) {
-                Some(module) => suggest::suggest_import(sources, error, span, &module, Some(name)),
+                Some(module) => suggest::suggest_import(sources, error, span, module, Some(name)),
                 None => suggest::did_you_mean(error, name, &structs, at),
             }
             for (_, value) in fields {

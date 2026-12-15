@@ -719,19 +719,16 @@ impl FnCx<'_, '_> {
                     suggest::suggest_import(sources, error, at, path, None);
                 }
                 None => match suggest::std_modules()
-                    .into_iter()
+                    .iter()
                     .find(|m| m.0.rsplit('.').next() == Some(owner))
                 {
-                    Some((path, source)) => {
-                        let public = suggest::publics(&source);
-                        match public.iter().any(|p| p == function) {
-                            true => suggest::suggest_import(sources, error, at, &path, None),
-                            false => {
-                                error.help(format!("{path} has no '{function}'"));
-                                suggest::did_you_mean(error, function, &public, short);
-                            }
+                    Some((path, public)) => match public.iter().any(|p| p == function) {
+                        true => suggest::suggest_import(sources, error, at, path, None),
+                        false => {
+                            error.help(format!("{path} has no '{function}'"));
+                            suggest::did_you_mean(error, function, public, short);
                         }
-                    }
+                    },
                     None => {
                         error.help(format!("no module '{owner}' is imported"));
                     }
@@ -754,15 +751,15 @@ impl FnCx<'_, '_> {
                 .help("it is a method; call it on the value")
                 .fix(span, call);
         } else if let Some(path) = suggest::std_home(None, name) {
-            let short = path.rsplit('.').next().unwrap_or_default().to_string();
-            match items.imported_module(module, &short) {
+            let short = path.rsplit('.').next().unwrap_or_default();
+            match items.imported_module(module, short) {
                 Some(_) => {
                     error
                         .help(format!("it is in {path}; call it as {short}::{name}"))
                         .fix(at, format!("{short}::{name}"));
                 }
                 None => {
-                    suggest::suggest_import(sources, error, at, &path, None);
+                    suggest::suggest_import(sources, error, at, path, None);
                     error.help(format!(
                         "'{name}' is in {path}; import it, and call it as {short}::{name}"
                     ));

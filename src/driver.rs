@@ -463,8 +463,8 @@ fn load(path: &Path, user_code: &str, tests: bool) -> (Sources, Vec<SourceModule
                 );
                 let known: Vec<String> = match import.starts_with("std.") {
                     true => crate::check::suggest::std_modules()
-                        .into_iter()
-                        .map(|m| m.0)
+                        .iter()
+                        .map(|m| m.0.clone())
                         .collect(),
                     false => local_modules(dir),
                 };

@@ -1,0 +1,28 @@
+fn classify(x: i32) i32 {
+    return match x {
+        n if 0 > n || 10 < n => 1,
+        n if n != 5 && !(n < 0 || n > 10) => 2,
+        5 => 3,
+    };
+}
+
+fn check(x: u8) {
+    if x == 3 || x == 7 {
+        return;
+    }
+    if x == 7 {
+        println("unreachable");
+    }
+    match x {
+        n if n != 0 => println("nonzero"),
+        1 => println("redundant"),
+        0 => println("zero"),
+    }
+}
+
+fn main() {
+    check(1);
+    for x in [-1, 0, 5, 10, 11] {
+        println("{}", classify(x));
+    }
+}
